@@ -1,0 +1,316 @@
+"""Built-in clean presets: minimal() (Freehand-style) and coding()."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Iterable, Sequence
+from pathlib import Path
+from typing import Any
+
+from nanotask.app.builder import Harness, HarnessBuilder
+from nanotask.app.handle import RunHandle
+from nanotask.core import ExecutionTarget, Provider, RunBudget, RunEvent, RunResult, Store
+from nanotask.packs import (
+    BackgroundProcessManager,
+    ChildRunRequest,
+    ContextPack,
+    FsPack,
+    GitIsoPack,
+    GuardrailPack,
+    HostDirectory,
+    MCPGateway,
+    MCPPack,
+    PolicyPack,
+    PolicyRule,
+    RemoteHostsPack,
+    ShellPack,
+    SkillsPack,
+    SubagentPack,
+    SubagentRegistry,
+)
+from nanotask.platform import LocalTarget, resolve_app_paths
+
+
+def minimal_harness(
+    workspace: str | Path,
+    *,
+    provider: Provider,
+    target: ExecutionTarget | None = None,
+    store: Store | None = None,
+    budget: RunBudget | None = None,
+) -> Harness:
+    """Bitter-Lesson minimal preset: one shell pack, self-managed context, and meter."""
+    paths = resolve_app_paths()
+    exec_target = target or LocalTarget(workspace, extra_read_roots=(paths.artifacts_dir,))
+    builder = (
+        HarnessBuilder(target=exec_target)
+        .with_provider(provider)
+        .with_system_prompt(
+            f"You are an autonomous agent working in workspace: {exec_target.workspace}. "
+            "Use your tools directly to inspect, build, and verify results."
+        )
+        .with_pack(ShellPack(exec_target))
+        .with_pack(ContextPack(artifacts_dir=paths.artifacts_dir, allow_self_manage=True))
+        .with_pack(PolicyPack(default_action="allow", redact_secrets=True))
+    )
+    if store is not None:
+        builder.with_store(store)
+    if budget is not None:
+        builder.with_budget(budget)
+    return builder.build()
+
+
+def _build_coding_system_prompt(
+    exec_target: ExecutionTarget,
+    *,
+    read_only: bool,
+    host_directory: HostDirectory | None,
+    custom_system_prompt: str,
+    preloaded_skill_bodies: Sequence[tuple[str, str]],
+) -> str:
+    mode_note = (
+        " You are in READ-ONLY mode: inspect, analyze, and plan only; do not attempt mutations."
+        if read_only
+        else ""
+    )
+    sys_parts = [
+        f"You are a software engineering agent. Your default workspace is '{exec_target.name}' "
+        f"at '{exec_target.workspace}'. Read before editing, prefer surgical patches, and verify changes.{mode_note}"
+    ]
+    if host_directory is not None:
+        host_lines = []
+        for item in host_directory.list_hosts_info():
+            status = "connected" if item.get("connected") else "idle"
+            os_tag = f" ({item['os_info']})" if item.get("os_info") else ""
+            host_lines.append(
+                f"- {item['id']} -> {item.get('host', 'localhost')} | workspace={item.get('workspace', '.')} | {status}{os_tag}"
+            )
+        sys_parts.append(
+            "[Multi-Device Collaboration]\n"
+            "This session is NOT restricted to a single device. You can inspect, connect, edit, run commands, "
+            "and transfer files across ALL configured local & SSH devices within the same conversation using "
+            "`host_list`, `host_connect`, `host_list_dir`, `host_read`, `host_write`, `host_exec`, and `host_transfer` "
+            "(accepting short names like 'mac', 'ios', 'android', 'local').\n"
+            f"Configured devices:\n{chr(10).join(host_lines)}"
+        )
+    if custom_system_prompt.strip():
+        sys_parts.append(f"[User Global Instructions]\n{custom_system_prompt.strip()}")
+    for skill_name, skill_body in preloaded_skill_bodies:
+        sys_parts.append(f"[Preloaded Skill: {skill_name}]\n{skill_body}")
+    return "\n\n".join(sys_parts)
+
+
+def _clone_provider_for_model(provider: Provider, requested_model: str) -> tuple[Provider, bool]:
+    """Return (provider_to_use, owns_provider) honoring optional subagent model override."""
+    target = requested_model.strip()
+    if not target:
+        return provider, False
+    with_model_fn = getattr(provider, "with_model", None)
+    if callable(with_model_fn):
+        cloned: Any = with_model_fn(target)
+        return cloned, cloned is not provider
+    return provider, False
+
+
+def _make_subagent_pack(
+    *,
+    exec_target: ExecutionTarget,
+    provider: Provider,
+    store: Store | None,
+    budget: RunBudget | None,
+    context_window: int,
+    mcp_gateway: MCPGateway | None,
+    skill_paths: Sequence[str | Path],
+    preloaded_skill_bodies: Sequence[tuple[str, str]],
+    custom_system_prompt: str,
+    exec_policy: str,
+    ask_tools: Iterable[str],
+    deny_tools: Iterable[str],
+    redact_secrets: bool,
+    media_retention_turns: int,
+    process_manager: BackgroundProcessManager | None,
+    host_directory: HostDirectory | None,
+    subagent_registry: SubagentRegistry | None,
+    child_event_listener: Callable[[RunEvent], Awaitable[None] | None] | None,
+    on_child_started: Callable[[RunHandle, ChildRunRequest, str, str], None] | None,
+) -> SubagentPack:
+    async def _spawn_child(req: ChildRunRequest) -> RunResult:
+        child_budget = RunBudget(
+            max_turns=min(20, budget.max_turns if budget else 20),
+            context_window_tokens=context_window,
+        )
+        child_host_id = exec_target.name
+        child_target = exec_target
+        if req.host and host_directory is not None:
+            child_host_id = host_directory.resolve_host_id(req.host)
+            child_target = host_directory.get_target(child_host_id)
+
+        child_provider, owns_provider = _clone_provider_for_model(provider, req.model)
+        child_model_name = str(getattr(child_provider, "model", "") or req.model)
+        child = coding_harness(
+            child_target.workspace,
+            provider=child_provider,
+            target=child_target,
+            store=store,
+            budget=child_budget,
+            read_only=not req.role.can_write,
+            enable_subagents=False,
+            mcp_gateway=mcp_gateway,
+            skill_paths=skill_paths,
+            preloaded_skill_bodies=preloaded_skill_bodies,
+            custom_system_prompt=custom_system_prompt,
+            exec_policy=exec_policy,
+            ask_tools=ask_tools,
+            deny_tools=deny_tools,
+            redact_secrets=redact_secrets,
+            media_retention_turns=media_retention_turns,
+            process_manager=process_manager,
+            host_directory=host_directory,
+            child_event_listener=child_event_listener,
+            on_child_started=on_child_started,
+        )
+        if child_event_listener is not None:
+            child.event_bus.add_listener(child_event_listener)
+        handle = child.start(
+            f"[Role: {req.role.name} | Scope: {req.scope}]\n{req.prompt}",
+            run_id=req.child_run_id,
+            thread_id=req.thread_id or None,
+            cancel=req.cancel,
+        )
+        handle.state.parent_run_id = req.parent_run_id
+        handle.state.pack_data["subagent_depth"] = req.depth
+        handle.state.pack_data["root_run_id"] = req.root_run_id
+        if on_child_started is not None:
+            on_child_started(handle, req, child_host_id, child_model_name)
+        try:
+            return await handle.wait()
+        finally:
+            if owns_provider:
+                close_fn = getattr(child_provider, "close", None)
+                if callable(close_fn):
+                    await close_fn()
+
+    return SubagentPack(
+        _spawn_child,
+        max_depth=2,
+        max_concurrency=3,
+        registry=subagent_registry,
+    )
+
+
+def coding_harness(
+    workspace: str | Path,
+    *,
+    provider: Provider,
+    target: ExecutionTarget | None = None,
+    store: Store | None = None,
+    budget: RunBudget | None = None,
+    read_only: bool = False,
+    enable_subagents: bool = True,
+    mcp_gateway: MCPGateway | None = None,
+    skill_paths: Sequence[str | Path] = (),
+    preloaded_skill_bodies: Sequence[tuple[str, str]] = (),
+    custom_system_prompt: str = "",
+    exec_policy: str = "allow",
+    ask_tools: Iterable[str] = (),
+    deny_tools: Iterable[str] = (),
+    redact_secrets: bool = True,
+    media_retention_turns: int = 3,
+    process_manager: BackgroundProcessManager | None = None,
+    host_directory: HostDirectory | None = None,
+    subagent_registry: SubagentRegistry | None = None,
+    child_event_listener: Callable[[RunEvent], Awaitable[None] | None] | None = None,
+    on_child_started: Callable[[RunHandle, ChildRunRequest, str, str], None] | None = None,
+) -> Harness:
+    """Full-featured engineering harness: Fs + Shell + Git + Hosts + Context + Policy + Skills + MCP + Subagents + Guardrails."""
+    paths = resolve_app_paths()
+    exec_target = target or LocalTarget(workspace, extra_read_roots=(paths.artifacts_dir,))
+    system_prompt = _build_coding_system_prompt(
+        exec_target,
+        read_only=read_only,
+        host_directory=host_directory,
+        custom_system_prompt=custom_system_prompt,
+        preloaded_skill_bodies=preloaded_skill_bodies,
+    )
+
+    rules: list[PolicyRule] = []
+    if exec_policy in {"ask", "deny"}:
+        for pat in ("exec*", "host_exec"):
+            rules.append(
+                PolicyRule(
+                    tool_pattern=pat,
+                    action="ask" if exec_policy == "ask" else "deny",
+                    risk="high",
+                    reason=f"Shell execution policy is set to '{exec_policy}'",
+                )
+            )
+
+    shell_pack = ShellPack(
+        exec_target,
+        logs_dir=paths.logs_dir if isinstance(exec_target, LocalTarget) and process_manager is None else None,
+    )
+    if process_manager is not None and isinstance(exec_target, LocalTarget):
+        shell_pack.bg = process_manager
+
+    context_window = budget.context_window_tokens if budget is not None else 128_000
+    builder = (
+        HarnessBuilder(target=exec_target)
+        .with_provider(provider)
+        .with_system_prompt(system_prompt)
+        .with_pack(FsPack(exec_target, read_only=read_only))
+        .with_pack(GitIsoPack(exec_target))
+        .with_pack(
+            ContextPack(
+                artifacts_dir=paths.artifacts_dir,
+                context_window_tokens=context_window,
+                media_retention_turns=media_retention_turns,
+            )
+        )
+        .with_pack(
+            PolicyPack(
+                rules=rules,
+                ask_tools=ask_tools,
+                deny_tools=deny_tools,
+                default_action="allow",
+                redact_secrets=redact_secrets,
+            )
+        )
+        .with_pack(GuardrailPack())
+    )
+    if not read_only:
+        builder.with_pack(shell_pack)
+    if host_directory is not None:
+        builder.with_pack(RemoteHostsPack(host_directory, read_only=read_only))
+    if skill_paths:
+        builder.with_pack(SkillsPack(paths=list(skill_paths)))
+    if mcp_gateway is not None:
+        builder.with_pack(MCPPack(mcp_gateway))
+
+    if enable_subagents and not read_only:
+        builder.with_pack(
+            _make_subagent_pack(
+                exec_target=exec_target,
+                provider=provider,
+                store=store,
+                budget=budget,
+                context_window=context_window,
+                mcp_gateway=mcp_gateway,
+                skill_paths=skill_paths,
+                preloaded_skill_bodies=preloaded_skill_bodies,
+                custom_system_prompt=custom_system_prompt,
+                exec_policy=exec_policy,
+                ask_tools=ask_tools,
+                deny_tools=deny_tools,
+                redact_secrets=redact_secrets,
+                media_retention_turns=media_retention_turns,
+                process_manager=process_manager,
+                host_directory=host_directory,
+                subagent_registry=subagent_registry,
+                child_event_listener=child_event_listener,
+                on_child_started=on_child_started,
+            )
+        )
+    if store is not None:
+        builder.with_store(store)
+    if budget is not None:
+        builder.with_budget(budget)
+    return builder.build()

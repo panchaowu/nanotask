@@ -1,0 +1,12 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Vendored MCP fixtures and generated dependencies"
+paths = [
+  '''^mcp_servers/''',
+  '''^web/dist/''',
+  '''^\.venv/''',
+  '''^web/node_modules/''',
+  '''^desktop/node_modules/''',
+]

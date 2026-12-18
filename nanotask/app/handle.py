@@ -1,0 +1,135 @@
+"""RunHandle: live human-in-the-loop handle supporting steer, pause/resume, approval, cancel, and fork."""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+from collections.abc import AsyncIterator, Callable
+
+from nanotask.core import (
+    CancellationToken,
+    EventBus,
+    Message,
+    RunEngine,
+    RunEvent,
+    RunResult,
+    RunState,
+    RunStatus,
+    TextPart,
+    ToolResult,
+    new_id,
+)
+
+
+class RunHandle:
+    """Interactive control handle returned by Harness.start()."""
+
+    def __init__(
+        self,
+        *,
+        engine: RunEngine,
+        state: RunState,
+        cancel_token: CancellationToken,
+        event_bus: EventBus,
+        task: asyncio.Task[RunResult],
+        on_resume_factory: Callable[[RunState, set[str] | None], asyncio.Task[RunResult]] | None = None,
+    ) -> None:
+        self._engine = engine
+        self.state = state
+        self._cancel = cancel_token
+        self._event_bus = event_bus
+        self._task = task
+        self._on_resume_factory = on_resume_factory
+
+    @property
+    def run_id(self) -> str:
+        return self.state.run_id
+
+    @property
+    def status(self) -> RunStatus:
+        return self.state.status
+
+    @property
+    def done(self) -> bool:
+        return self._task.done()
+
+    def steer(self, text: str) -> None:
+        """Inject live guidance before the next model turn without restarting the run."""
+        self.state.enqueue_steer(text)
+
+    def cancel(self, reason: str = "cancelled by caller") -> None:
+        self._cancel.cancel(reason)
+
+    async def wait(self) -> RunResult:
+        return await self._task
+
+    def add_done_callback(self, callback: Callable[[asyncio.Task[RunResult]], None]) -> None:
+        self._task.add_done_callback(callback)
+
+    def events(self) -> AsyncIterator[RunEvent]:
+        return self._event_bus.subscribe(run_id=self.run_id)
+
+    def approve_and_resume(self, call_id: str | None = None) -> RunHandle:
+        """Approve the pending tool call and resume execution from the saved checkpoint."""
+        pending = self.state.pending_approval
+        target_id = call_id or (pending.tool_call.id if pending is not None else "")
+        if not target_id:
+            raise RuntimeError("no pending tool approval to approve")
+        self.state.pending_approval = None
+        self.state.resume_generation += 1
+        return self._restart(approved_call_ids={target_id})
+
+    def reject_and_resume(self, reason: str = "rejected by user") -> RunHandle:
+        """Reject the pending tool call (feeding denial back to model) and resume execution."""
+        pending = self.state.pending_approval
+        if pending is None:
+            raise RuntimeError("no pending tool approval to reject")
+        rejected_call = pending.tool_call
+        self.state.pending_approval = None
+        if self.state.pending_tool_calls and self.state.pending_tool_calls[0].id == rejected_call.id:
+            self.state.pending_tool_calls.pop(0)
+        self.state.messages.append(
+            Message.tool(
+                ToolResult.error(f"Approval rejected: {reason}", call_id=rejected_call.id, name=rejected_call.name),
+                turn=self.state.turn,
+            )
+        )
+        self.state.resume_generation += 1
+        return self._restart(approved_call_ids=None)
+
+    def provide_human_input_and_resume(self, text: str) -> RunHandle:
+        """Resume a NEED_HUMAN paused run after the user resolves an external blocker (e.g. captcha)."""
+        self.state.messages.append(
+            Message(role="user", parts=(TextPart(text),), turn=self.state.turn, metadata={"human_input": True})
+        )
+        self.state.resume_generation += 1
+        return self._restart(approved_call_ids=None)
+
+    def fork_state(self, *, at_turn: int | None = None) -> RunState:
+        """Create an isolated forked RunState at `at_turn` (or current turn) to explore another path."""
+        cutoff = self.state.turn if at_turn is None else at_turn
+        kept_msgs = [copy.deepcopy(m) for m in self.state.messages if m.turn <= cutoff]
+        return RunState(
+            run_id=new_id("run"),
+            thread_id=self.state.thread_id,
+            parent_run_id=self.state.run_id,
+            system_prompt=self.state.system_prompt,
+            turn=cutoff,
+            messages=kept_msgs,
+            pinned_facts=list(self.state.pinned_facts),
+            deps=dict(self.state.deps),
+        )
+
+    def _restart(self, *, approved_call_ids: set[str] | None) -> RunHandle:
+        if self._on_resume_factory is not None:
+            self._task = self._on_resume_factory(self.state, approved_call_ids)
+        else:
+            self._cancel = CancellationToken()
+            self._task = asyncio.create_task(
+                self._engine.run(
+                    self.state,
+                    cancel=self._cancel,
+                    approved_call_ids=approved_call_ids,
+                )
+            )
+        return self

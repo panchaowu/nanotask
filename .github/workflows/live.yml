@@ -1,0 +1,44 @@
+name: live-provider-console
+
+on:
+  workflow_dispatch:
+    inputs:
+      console_url:
+        description: URL of an explicitly provisioned NanoTask console
+        required: true
+        type: string
+      workspace_path:
+        description: Workspace path visible to that console
+        required: true
+        type: string
+      model:
+        description: Provider-advertised model to test
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    environment: live-provider
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+        working-directory: web
+      - run: npx playwright install --with-deps chromium
+        working-directory: web
+      - name: Run opt-in live provider tests
+        working-directory: web
+        env:
+          NANOTASK_E2E_URL: ${{ inputs.console_url }}
+          NANOTASK_E2E_TOKEN: ${{ secrets.NANOTASK_E2E_TOKEN }}
+          NANOTASK_E2E_WORKSPACE: ${{ inputs.workspace_path }}
+          NANOTASK_E2E_MODEL: ${{ inputs.model }}
+        run: npm run test:e2e -- live-console.spec.ts

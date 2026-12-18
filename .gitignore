@@ -1,0 +1,73 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+venv/
+env/
+ENV/
+.venv
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Local state
+.env
+.env.*
+!.env.example
+.nanotask/
+*.sqlite3
+blobs/
+sessions/
+debug_reports/
+
+# Testing
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.tox/
+.ruff_cache/
+
+# Frontend
+node_modules/
+ui/dist/
+nanotask/ui_dist/
+*.tsbuildinfo
+
+# Logs
+*.log
+logs/
+
+# Local dev captures (not part of the product)
+.playwright-cli/
+.shots/
+.console-*.txt
+web/playwright-report/
+web/test-results/
+
+# OS
+.DS_Store
+Thumbs.db

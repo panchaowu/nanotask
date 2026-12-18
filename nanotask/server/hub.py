@@ -1,0 +1,1114 @@
+"""ControlPlaneHub: WS fan-out, SQLite hydration, multi-turn thread memory, live settings, and SSH probing."""
+
+from __future__ import annotations
+
+import asyncio
+from collections import deque
+from collections.abc import Awaitable, Callable
+from pathlib import Path
+from typing import Any, Literal, cast
+
+from nanotask.app import Harness, HostConfig, HostRegistry, RunHandle, RunSupervisor, coding_harness
+from nanotask.core import (
+    ContentPart,
+    ExecutionTarget,
+    ImagePart,
+    Message,
+    RunBudget,
+    RunEvent,
+    TextPart,
+    new_id,
+)
+from nanotask.packs import BackgroundProcessManager, ChildRunRequest, MCPGateway, SubagentRegistry
+from nanotask.platform import SSHTarget, WorkspaceSnapshotManager, resolve_app_paths
+from nanotask.providers import OpenAIProvider
+from nanotask.server.capabilities_ops import (
+    apply_policy_update,
+    enabled_skill_paths,
+    load_preloaded_skill_bodies,
+    parse_mcp_json_import,
+    rebuild_mcp_gateway,
+    refresh_skills_view,
+    sync_mcp_health,
+    to_mcp_spec,
+)
+from nanotask.server.debug_bridge import DebugBridge
+from nanotask.server.projection import UIProjection
+from nanotask.server.protocol import (
+    ClientCommand,
+    HostView,
+    MCPServerView,
+    ProviderSettingsView,
+    ServerMessage,
+    SettingsView,
+)
+from nanotask.storage import SQLiteStore
+
+WSSender = Callable[[dict[str, Any]], Awaitable[None]]
+HostHarnessFactory = Callable[[str], Harness]
+
+
+class _HubHostDirectory:
+    """Bridges ControlPlaneHub's multi-host registry, live probing, and terminal task logger into RemoteHostsPack."""
+
+    def __init__(self, hub: ControlPlaneHub) -> None:
+        self._hub = hub
+
+    def list_hosts_info(self) -> list[dict[str, Any]]:
+        return [h.model_dump(mode="json") for h in self._hub._host_views()]
+
+    def resolve_host_id(self, ref: str) -> str:
+        return self._hub.hosts.resolve_host_id(ref)
+
+    def get_target(self, host_id: str) -> ExecutionTarget:
+        return self._hub.hosts.create_execution_target(host_id, unrestricted_remote=True)
+
+    async def probe_host(self, host_id: str) -> dict[str, Any]:
+        return await self._hub._test_host(host_id)
+
+    def record_exec_start(self, host_id: str, command: str, cwd: str) -> str | None:
+        return self._hub.processes.record_foreground_start(f"[{host_id}] {command}", cwd=cwd)
+
+    def record_exec_finish(
+        self,
+        task_id: str | None,
+        *,
+        exit_code: int,
+        stdout: str,
+        stderr: str,
+        timed_out: bool,
+    ) -> None:
+        if task_id is not None:
+            self._hub.processes.record_foreground_finish(
+                task_id,
+                exit_code=exit_code,
+                stdout=stdout,
+                stderr=stderr,
+                timed_out=timed_out,
+            )
+
+
+class ControlPlaneHub:
+    """Connects RunSupervisor + EventBus + HostRegistry + SQLite hydration + Settings + DebugBridge."""
+
+    def __init__(
+        self,
+        *,
+        harness: Harness,
+        supervisor: RunSupervisor | None = None,
+        hosts: HostRegistry | None = None,
+        debug_bridge: DebugBridge | None = None,
+        harness_factory: HostHarnessFactory | None = None,
+        snapshots: WorkspaceSnapshotManager | None = None,
+        patch_buffer_size: int = 512,
+    ) -> None:
+        self.harness = harness
+        self.supervisor = supervisor or RunSupervisor()
+        self.hosts = hosts or HostRegistry(discover_ssh_config=False)
+        self.debug_bridge = debug_bridge or DebugBridge()
+        self.snapshots = snapshots or WorkspaceSnapshotManager()
+        self.processes = BackgroundProcessManager(resolve_app_paths().logs_dir)
+        self.subagents = SubagentRegistry(max_concurrency=3)
+        self.mcp_gateway = MCPGateway()
+        self._harness_factory = harness_factory
+        self._host_harnesses: dict[tuple[str, bool], Harness] = {}
+        self._host_probe_state: dict[str, tuple[bool, str, str]] = {"local": (True, "", "")}
+        self._hidden_hosts: set[str] = set()
+        self._host_directory = _HubHostDirectory(self)
+        self._uploads: dict[str, tuple[Path, str]] = {}
+        self._settings = _settings_from_harness(harness)
+        self.projection = UIProjection(hosts=self._host_views(), settings=self._settings)
+        self._clients: dict[str, WSSender] = {}
+        self._patches: deque[dict[str, Any]] = deque(maxlen=patch_buffer_size)
+        self._lock = asyncio.Lock()
+        self.harness.event_bus.add_listener(self._on_run_event)
+
+    async def hydrate_from_store(self, *, max_runs: int = 30) -> None:
+        """Restore persisted settings, threads, and recent runs from SQLiteStore on startup."""
+        store = self.harness.store
+        if not isinstance(store, SQLiteStore):
+            return
+        await store.mark_active_runs_interrupted()
+
+        saved = await store.get_pack_state("app", "global", "server", "settings")
+        if saved is not None:
+            _, raw_settings = saved
+            try:
+                loaded = SettingsView.model_validate(raw_settings)
+                self._settings = loaded
+                refresh_skills_view(self._settings)
+                self.projection.set_settings(self._settings)
+                self._apply_provider_settings(loaded.provider)
+                if self._settings.mcp_servers:
+                    self.mcp_gateway = await rebuild_mcp_gateway(self.mcp_gateway, self._settings)
+                    self.projection.set_settings(self._settings)
+            except Exception:
+                pass
+
+        await self._hydrate_hosts_state(store)
+        await self._probe_provider(broadcast=False)
+
+        runs = await store.list_runs()
+        for row in reversed(runs[:max_runs]):
+            rid = str(row["id"])
+            tid = str(row["thread_id"])
+            snap_meta = await store.get_pack_state("run", rid, "server", "snapshot")
+            snap_id = str(snap_meta[1].get("snapshot_id", "")) if snap_meta else ""
+            snap_backend = str(snap_meta[1].get("backend", "")) if snap_meta else ""
+            self.projection.register_run(
+                rid,
+                tid,
+                parent_run_id=row.get("parent_run_id"),
+                host_id="local",
+                workspace=self.harness.target.workspace if self.harness.target else ".",
+                model=self._settings.provider.model,
+                system_prompt=self.harness.system_prompt,
+                tools=list(self.harness.engine.tools.names()),
+                checkpoint_snapshot_id=snap_id,
+                checkpoint_backend=snap_backend,
+            )
+            events = await store.list_events(rid)
+            self.projection.apply_events(events)
+
+    def _host_views(self) -> list[HostView]:
+        statuses: list[HostView] = []
+        for h in self.hosts.list_hosts():
+            cfg = self.hosts.get_config(h.id)
+            probed = self._host_probe_state.get(h.id)
+            connected = probed[0] if probed is not None else h.connected
+            os_info = probed[1] if probed is not None else ""
+            err = probed[2] if probed is not None else ""
+            statuses.append(
+                HostView(
+                    id=h.id,
+                    mode=h.mode,
+                    host=h.host,
+                    workspace=h.workspace,
+                    port=cfg.port,
+                    identity_file=cfg.identity_file,
+                    has_password=bool(cfg.password),
+                    connected=connected,
+                    os_info=os_info,
+                    last_error=err,
+                )
+            )
+        return statuses
+
+    async def _hydrate_hosts_state(self, store: SQLiteStore) -> None:
+        saved = await store.get_pack_state("app", "global", "server", "hosts")
+        if saved is None:
+            return
+        _, raw = saved
+        hidden = raw.get("hidden_hosts", [])
+        if isinstance(hidden, list):
+            for hid in hidden:
+                if isinstance(hid, str) and hid != "local":
+                    self._hidden_hosts.add(hid)
+                    await self.hosts.remove(hid)
+        custom = raw.get("hosts", [])
+        if isinstance(custom, list):
+            for item in custom:
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    cfg = HostConfig.model_validate(item)
+                    if cfg.id not in self._hidden_hosts:
+                        self.hosts.register(cfg)
+                except Exception:
+                    continue
+        self.projection.set_hosts(self._host_views())
+
+    async def _persist_hosts_state(self) -> None:
+        store = self.harness.store
+        if not isinstance(store, SQLiteStore):
+            return
+        payload = {
+            "hidden_hosts": sorted(self._hidden_hosts),
+            "hosts": [
+                self.hosts.get_config(h.id).model_dump(mode="json")
+                for h in self.hosts.list_hosts()
+            ],
+        }
+        await store.set_pack_state("app", "global", "server", "hosts", payload)
+
+    async def attach_client(
+        self, client_id: str, sender: WSSender, *, last_seq: int = 0
+    ) -> None:
+        async with self._lock:
+            self._clients[client_id] = sender
+            self.projection.set_hosts(self._host_views())
+            if last_seq > 0 and self._patches and self._patches[0]["seq"] <= last_seq + 1:
+                for patch in self._patches:
+                    if int(patch["seq"]) > last_seq:
+                        await sender(
+                            ServerMessage(
+                                type="state.patch",
+                                seq=int(patch["seq"]),
+                                payload=patch,
+                            ).model_dump(mode="json")
+                        )
+                return
+            snap = self.projection.snapshot
+            await sender(
+                ServerMessage(
+                    type="state.snapshot",
+                    seq=snap.seq,
+                    payload=snap.model_dump(mode="json"),
+                ).model_dump(mode="json")
+            )
+
+    async def detach_client(self, client_id: str) -> None:
+        async with self._lock:
+            self._clients.pop(client_id, None)
+
+    async def handle_command(self, raw: dict[str, Any]) -> dict[str, Any]:
+        cmd = ClientCommand.model_validate(raw)
+        p = cmd.payload
+
+        if cmd.type == "debug.telemetry":
+            tel = self.debug_bridge.record_telemetry(p)
+            return {"ok": True, "seq": tel.client_seq}
+        if cmd.type == "debug.action_ack":
+            self.debug_bridge.resolve_action_ack(cmd.request_id, p)
+            return {"ok": True}
+        if cmd.type.startswith("cmd.run."):
+            return await self._handle_run_command(cmd.type, p)
+        if cmd.type.startswith("cmd.thread."):
+            return await self._handle_thread_command(cmd.type, p)
+        if cmd.type.startswith("cmd.host."):
+            return await self._handle_host_command(cmd.type, p)
+        if cmd.type.startswith("cmd.settings."):
+            return await self._handle_settings_command(cmd.type, p)
+        if cmd.type.startswith("cmd.mcp."):
+            return await self._handle_mcp_command(cmd.type, p)
+        if cmd.type.startswith("cmd.skills."):
+            return await self._handle_skills_command(cmd.type, p)
+        if cmd.type == "cmd.policy.update":
+            apply_policy_update(self._settings.policy, p)
+            self._host_harnesses.clear()
+            await self._persist_settings()
+            self.projection.set_settings(self._settings)
+            await self._broadcast_snapshot()
+            return {"ok": True}
+        if cmd.type == "cmd.approval.decide":
+            handle = self._require_handle(str(p.get("run_id", "")))
+            if bool(p.get("approve", False)):
+                handle.approve_and_resume(str(p.get("call_id", "")) or None)
+            else:
+                handle.reject_and_resume(str(p.get("reason", "rejected by user")))
+            return {"ok": True}
+        if cmd.type == "cmd.human.respond":
+            handle = self._require_handle(str(p.get("run_id", "")))
+            handle.provide_human_input_and_resume(str(p.get("text", "")))
+            return {"ok": True}
+        if cmd.type == "cmd.context.pin":
+            return await self._handle_pin(p)
+        raise ValueError(f"unsupported command: {cmd.type}")
+
+    async def _handle_run_command(self, kind: str, p: dict[str, Any]) -> dict[str, Any]:
+        if kind == "cmd.run.start":
+            prompt = str(p.get("prompt", "")).strip()
+            raw_attachments = p.get("attachments")
+            att_list = raw_attachments if isinstance(raw_attachments, list) else []
+            if not prompt and not att_list:
+                raise ValueError("prompt or attachments required")
+            host_id = str(p.get("host_id") or self.projection.snapshot.active_host_id or "local")
+            read_only = bool(p.get("read_only", False))
+            thread_id = str(p.get("thread_id") or self.projection.snapshot.active_thread_id or new_id("thread"))
+            active_harness = self._harness_for_host(host_id, read_only=read_only)
+            ws_path = active_harness.target.workspace if active_harness.target else "."
+            snap_id = ""
+            snap_backend = ""
+            if active_harness.target is not None:
+                try:
+                    snap_rec = await self.snapshots.create_snapshot(
+                        active_harness.target, host_id=host_id, label=(prompt or "attachments")[:80]
+                    )
+                    snap_id = snap_rec.snapshot_id
+                    snap_backend = snap_rec.backend
+                except Exception:
+                    snap_id = ""
+                    snap_backend = ""
+
+            extra_parts, display_chips = await self._resolve_attachments(active_harness.target, att_list)
+            prior_messages = self._collect_thread_prior_messages(thread_id)
+            effective_prompt = prompt or "Please inspect the attached context."
+            handle = self.supervisor.start(
+                active_harness,
+                effective_prompt,
+                workspace_id=f"{host_id}:{ws_path}",
+                parts=tuple(extra_parts),
+                user_metadata={"display_prompt": prompt, "attachments": display_chips},
+                prior_messages=prior_messages,
+                thread_id=thread_id,
+            )
+            if snap_id and isinstance(self.harness.store, SQLiteStore):
+                await self.harness.store.set_pack_state(
+                    "run",
+                    handle.run_id,
+                    "server",
+                    "snapshot",
+                    {"snapshot_id": snap_id, "backend": snap_backend},
+                )
+            self.projection.register_run(
+                handle.run_id,
+                handle.state.thread_id,
+                prompt=prompt,
+                host_id=host_id,
+                workspace=ws_path,
+                model=self._settings.provider.model,
+                system_prompt=active_harness.system_prompt,
+                tools=list(active_harness.engine.tools.names()),
+                checkpoint_snapshot_id=snap_id,
+                checkpoint_backend=snap_backend,
+            )
+            await self._broadcast_snapshot()
+            return {"ok": True, "run_id": handle.run_id, "thread_id": handle.state.thread_id, "snapshot_id": snap_id}
+        if kind == "cmd.run.cancel":
+            run_id = str(p.get("run_id", ""))
+            reason = str(p.get("reason", "user cancelled"))
+            if self.supervisor.cancel(run_id, reason=reason):
+                return {"ok": True}
+            if run_id in self.subagents.children:
+                await self.subagents.cancel_one(run_id)
+                return {"ok": True}
+            return {"ok": False}
+        if kind == "cmd.run.steer":
+            handle = self._require_handle(str(p.get("run_id", "")))
+            handle.steer(str(p.get("text", "")))
+            return {"ok": True}
+        if kind == "cmd.run.fork":
+            run_id = str(p.get("run_id", ""))
+            handle = self._require_handle(run_id)
+            at_turn = int(p["at_turn"]) if "at_turn" in p and p["at_turn"] is not None else None
+            forked = handle.fork_state(at_turn=at_turn)
+            new_tid = new_id("thread")
+            self.projection.upsert_thread(
+                new_tid,
+                host_id=self.projection.snapshot.active_host_id,
+                workspace=self.hosts.get_config(self.projection.snapshot.active_host_id).workspace,
+                title=f"Fork of {run_id[:10]}",
+                select=True,
+            )
+            await self._broadcast_snapshot()
+            return {"ok": True, "thread_id": new_tid, "forked_from": forked.parent_run_id}
+        raise ValueError(f"unsupported run command: {kind}")
+
+    def _collect_thread_prior_messages(self, thread_id: str) -> list[Message]:
+        """Collect previous user/assistant turns in the same session for multi-turn conversation memory."""
+        thread = self.projection.snapshot.threads.get(thread_id)
+        if thread is None:
+            return []
+        history: list[Message] = []
+        for rid in thread.run_ids:
+            run = self.projection.snapshot.runs.get(rid)
+            if run is None:
+                continue
+            if run.user_prompt:
+                history.append(Message.user(run.user_prompt, turn=0))
+            if run.final_text:
+                history.append(Message.assistant(run.final_text, turn=0))
+        return history
+
+    async def _handle_thread_command(self, kind: str, p: dict[str, Any]) -> dict[str, Any]:
+        if kind == "cmd.thread.create":
+            host_id = str(p.get("host_id") or self.projection.snapshot.active_host_id or "local")
+            ws = str(p.get("workspace") or self.hosts.get_config(host_id).workspace)
+            tid = new_id("thread")
+            self.projection.upsert_thread(
+                tid,
+                host_id=host_id,
+                workspace=ws,
+                title=str(p.get("title") or "New Session"),
+                select=True,
+            )
+            self.projection.snapshot.active_run_id = ""
+            await self._broadcast_snapshot()
+            return {"ok": True, "thread_id": tid}
+        if kind == "cmd.thread.select":
+            tid = str(p.get("thread_id", ""))
+            self.projection.select_thread(tid)
+            await self._broadcast_snapshot()
+            return {"ok": True, "thread_id": tid}
+        if kind == "cmd.thread.rename":
+            tid = str(p.get("thread_id", ""))
+            title = str(p.get("title", "")).strip()
+            self.projection.rename_thread(tid, title)
+            await self._broadcast_snapshot()
+            return {"ok": True, "thread_id": tid, "title": title}
+        if kind == "cmd.thread.delete":
+            tid = str(p.get("thread_id", ""))
+            self.projection.delete_thread(tid)
+            if isinstance(self.harness.store, SQLiteStore):
+                await self.harness.store.delete_thread_and_runs(tid)
+            await self._broadcast_snapshot()
+            return {"ok": True}
+        raise ValueError(f"unsupported thread command: {kind}")
+
+    async def _handle_host_command(self, kind: str, p: dict[str, Any]) -> dict[str, Any]:
+        if kind == "cmd.host.switch":
+            host_id = str(p.get("host_id", "local"))
+            self.hosts.get_config(host_id)
+            self.projection.set_active_host(host_id)
+            await self._broadcast_snapshot()
+            return {"ok": True, "active_host_id": host_id}
+        if kind == "cmd.host.test":
+            return await self._test_host(str(p.get("host_id") or self.projection.snapshot.active_host_id))
+        if kind == "cmd.host.configure":
+            return await self._configure_host_workspace(p)
+        if kind == "cmd.host.upsert":
+            return await self._upsert_ssh_host(p)
+        if kind == "cmd.host.delete":
+            return await self._delete_ssh_host(str(p.get("host_id") or ""))
+        raise ValueError(f"unsupported host command: {kind}")
+
+    async def _configure_host_workspace(self, p: dict[str, Any]) -> dict[str, Any]:
+        host_id = str(p.get("host_id") or self.projection.snapshot.active_host_id or "local")
+        workspace = str(p.get("workspace", "")).strip()
+        if not workspace:
+            raise ValueError("workspace path cannot be empty")
+        old = self.hosts.get_config(host_id)
+        if old.mode == "local":
+            resolved = Path(workspace).expanduser().resolve()
+            if not resolved.is_dir():
+                raise ValueError(f"local directory does not exist: {resolved}")
+            workspace = str(resolved)
+        elif not workspace.startswith("/"):
+            raise ValueError("remote SSH workspace must be an absolute POSIX path starting with '/'")
+        updated = HostConfig(
+            id=old.id,
+            mode=old.mode,
+            host=old.host,
+            workspace=workspace,
+            port=old.port,
+            identity_file=old.identity_file,
+            password=old.password,
+            remote_python=old.remote_python,
+        )
+        self.hosts.register(updated)
+        self._invalidate_host_harnesses(host_id)
+        await self._persist_hosts_state()
+        self.projection.set_hosts(self._host_views())
+        await self._broadcast_snapshot()
+        return {"ok": True, "host_id": host_id, "workspace": workspace}
+
+    async def _upsert_ssh_host(self, p: dict[str, Any]) -> dict[str, Any]:
+        raw_host = str(p.get("host", "")).strip()
+        if not raw_host:
+            raise ValueError("SSH host (e.g. root@192.168.1.10 or ~/.ssh/config alias) is required")
+        raw_id = str(p.get("id") or p.get("host_id") or "").strip()
+        host_id = raw_id if raw_id else f"ssh://{raw_host}"
+        if host_id == "local":
+            raise ValueError("cannot overwrite built-in 'local' host with SSH config")
+        if not host_id.startswith("ssh://"):
+            host_id = f"ssh://{host_id}"
+
+        existing: HostConfig | None = None
+        try:
+            existing = self.hosts.get_config(host_id)
+        except KeyError:
+            existing = None
+
+        workspace = str(p.get("workspace") or (existing.workspace if existing else "/")).strip() or "/"
+        if not workspace.startswith("/"):
+            raise ValueError("remote SSH workspace must start with '/'")
+
+        raw_port = p.get("port")
+        port: int | None = None
+        if raw_port is not None and str(raw_port).strip() not in {"", "0"}:
+            port = int(str(raw_port).strip())
+        elif existing is not None and "port" not in p:
+            port = existing.port
+
+        identity_file = (
+            str(p.get("identity_file", "")).strip()
+            if "identity_file" in p
+            else (existing.identity_file if existing else "")
+        )
+        if p.get("clear_password"):
+            password = ""
+        elif "password" in p and str(p.get("password", "")) != "":
+            password = str(p.get("password", ""))
+        else:
+            password = existing.password if existing else ""
+
+        cfg = HostConfig(
+            id=host_id,
+            mode="ssh_agentless",
+            host=raw_host,
+            workspace=workspace,
+            port=port,
+            identity_file=identity_file,
+            password=password,
+            remote_python=str(p.get("remote_python") or (existing.remote_python if existing else "python3")),
+        )
+        self._hidden_hosts.discard(host_id)
+        self.hosts.register(cfg)
+        self._host_harnesses.clear()
+        await self._persist_hosts_state()
+
+        if p.get("auto_test", True):
+            res = await self._test_host(host_id)
+            if res.get("ok") and p.get("select", True):
+                self.projection.set_active_host(host_id)
+                await self._broadcast_snapshot()
+            return res
+
+        self.projection.set_hosts(self._host_views())
+        await self._broadcast_snapshot()
+        return {"ok": True, "host_id": host_id}
+
+    async def _delete_ssh_host(self, host_id: str) -> dict[str, Any]:
+        if not host_id or host_id == "local":
+            raise ValueError("cannot delete the built-in 'local' host")
+        removed = await self.hosts.remove(host_id)
+        self._hidden_hosts.add(host_id)
+        self._host_probe_state.pop(host_id, None)
+        self._host_harnesses.clear()
+        if self.projection.snapshot.active_host_id == host_id:
+            self.projection.set_active_host("local")
+        await self._persist_hosts_state()
+        self.projection.set_hosts(self._host_views())
+        await self._broadcast_snapshot()
+        return {"ok": True, "host_id": host_id, "removed": removed}
+
+    def _invalidate_host_harnesses(self, host_id: str) -> None:
+        for key in [k for k in self._host_harnesses if k[0] == host_id]:
+            self._host_harnesses.pop(key, None)
+
+    async def _test_host(self, host_id: str) -> dict[str, Any]:
+        cfg = self.hosts.get_config(host_id)
+        if cfg.mode == "local":
+            self._host_probe_state[host_id] = (True, "", "")
+            self.projection.set_hosts(self._host_views())
+            await self._broadcast_snapshot()
+            return {"ok": True, "host_id": host_id, "workspace": cfg.workspace}
+
+        target = self.hosts.create_execution_target(host_id)
+        if not isinstance(target, SSHTarget):
+            self._host_probe_state[host_id] = (True, "", "")
+            self.projection.set_hosts(self._host_views())
+            await self._broadcast_snapshot()
+            return {"ok": True, "host_id": host_id, "workspace": cfg.workspace}
+
+        ok, home_dir, os_info, err = await target.probe(timeout=10.0)
+        if ok:
+            if cfg.workspace == "/" and home_dir.startswith("/"):
+                self.hosts.register(
+                    HostConfig(
+                        id=cfg.id,
+                        mode=cfg.mode,
+                        host=cfg.host,
+                        workspace=home_dir,
+                        port=cfg.port,
+                        identity_file=cfg.identity_file,
+                        password=cfg.password,
+                        remote_python=cfg.remote_python,
+                    )
+                )
+                self._invalidate_host_harnesses(host_id)
+                await self._persist_hosts_state()
+            self._host_probe_state[host_id] = (True, os_info, "")
+            self.projection.set_hosts(self._host_views())
+            await self._broadcast_snapshot()
+            return {"ok": True, "host_id": host_id, "workspace": home_dir, "os_info": os_info}
+
+        self._host_probe_state[host_id] = (False, "", err)
+        self.projection.set_hosts(self._host_views())
+        await self._broadcast_snapshot()
+        return {"ok": False, "host_id": host_id, "error": err}
+
+    async def _handle_settings_command(self, kind: str, p: dict[str, Any]) -> dict[str, Any]:
+        if kind == "cmd.settings.test_provider":
+            base_url = str(p.get("base_url") or self._settings.provider.base_url)
+            api_surface = str(p.get("api_surface") or self._settings.provider.api_surface)
+            api_key = str(p.get("api_key", "")).strip() or None
+            probe = OpenAIProvider(
+                base_url=base_url,
+                model=self._settings.provider.model,
+                api_key=api_key,
+                api_surface=cast(
+                    Literal["responses", "chat"],
+                    api_surface if api_surface in {"responses", "chat"} else "responses",
+                ),
+            )
+            try:
+                cap = await probe.health()
+                self._settings.provider.healthy = cap.healthy
+                self._settings.provider.available_models = list(cap.models)
+                self._settings.provider.last_error = "" if cap.healthy else f"Cannot reach {base_url}/models"
+            finally:
+                await probe.close()
+            self.projection.set_settings(self._settings)
+            await self._broadcast_snapshot()
+            return {
+                "ok": self._settings.provider.healthy,
+                "models": self._settings.provider.available_models,
+            }
+
+        if kind == "cmd.settings.update":
+            prov = self._settings.provider
+            if p.get("base_url"):
+                prov.base_url = str(p["base_url"]).strip()
+            if p.get("model"):
+                prov.model = str(p["model"]).strip()
+            if p.get("api_surface") in {"responses", "chat"}:
+                prov.api_surface = cast(Literal["responses", "chat"], p["api_surface"])
+            if p.get("reasoning_effort") in {"off", "minimal", "low", "medium", "high", "xhigh"}:
+                prov.reasoning_effort = cast(
+                    Literal["off", "minimal", "low", "medium", "high", "xhigh"],
+                    p["reasoning_effort"],
+                )
+            if "custom_system_prompt" in p:
+                self._settings.custom_system_prompt = str(p["custom_system_prompt"])
+            api_key = str(p.get("api_key", "")).strip() or None
+            self._apply_provider_settings(prov, api_key=api_key)
+            await self._probe_provider(broadcast=False)
+            await self._persist_settings()
+            self.projection.set_settings(self._settings)
+            await self._broadcast_snapshot()
+            return {"ok": True}
+        raise ValueError(f"unsupported settings command: {kind}")
+
+    async def _handle_mcp_command(self, kind: str, p: dict[str, Any]) -> dict[str, Any]:
+        if kind == "cmd.mcp.upsert":
+            srv = MCPServerView.model_validate(p)
+            existing = [s for s in self._settings.mcp_servers if s.name != srv.name]
+            existing.append(srv)
+            self._settings.mcp_servers = existing
+            self.mcp_gateway = await rebuild_mcp_gateway(self.mcp_gateway, self._settings)
+            self._host_harnesses.clear()
+            await self._persist_settings()
+            self.projection.set_settings(self._settings)
+            await self._broadcast_snapshot()
+            return {"ok": True, "server": srv.name}
+        if kind == "cmd.mcp.delete":
+            name = str(p.get("name", "")).strip()
+            self._settings.mcp_servers = [s for s in self._settings.mcp_servers if s.name != name]
+            self.mcp_gateway = await rebuild_mcp_gateway(self.mcp_gateway, self._settings)
+            self._host_harnesses.clear()
+            await self._persist_settings()
+            self.projection.set_settings(self._settings)
+            await self._broadcast_snapshot()
+            return {"ok": True}
+        if kind == "cmd.mcp.test":
+            name = str(p.get("name", "")).strip()
+            target_srv = next((s for s in self._settings.mcp_servers if s.name == name), None)
+            if target_srv is None:
+                raise KeyError(f"unknown MCP server: {name}")
+            await self.mcp_gateway.connect_server(target_srv.name, to_mcp_spec(target_srv))
+            sync_mcp_health(self.mcp_gateway, self._settings)
+            self.projection.set_settings(self._settings)
+            await self._broadcast_snapshot()
+            return {"ok": target_srv.health == "online", "health": target_srv.health, "error": target_srv.error}
+        if kind == "cmd.mcp.import_json":
+            raw_json = str(p.get("json", ""))
+            imported = parse_mcp_json_import(raw_json)
+            by_name = {s.name: s for s in self._settings.mcp_servers}
+            for item in imported:
+                by_name[item.name] = item
+            self._settings.mcp_servers = list(by_name.values())
+            self.mcp_gateway = await rebuild_mcp_gateway(self.mcp_gateway, self._settings)
+            self._host_harnesses.clear()
+            await self._persist_settings()
+            self.projection.set_settings(self._settings)
+            await self._broadcast_snapshot()
+            return {"ok": True, "imported": [s.name for s in imported]}
+        raise ValueError(f"unsupported mcp command: {kind}")
+
+    async def _handle_skills_command(self, kind: str, p: dict[str, Any]) -> dict[str, Any]:
+        if kind == "cmd.skills.add_path":
+            raw = str(p.get("path", "")).strip()
+            if not raw:
+                raise ValueError("skill path cannot be empty")
+            resolved = str(Path(raw).expanduser().resolve())
+            if not Path(resolved).exists():
+                raise ValueError(f"skill path does not exist: {resolved}")
+            if resolved not in self._settings.skill_paths:
+                self._settings.skill_paths.append(resolved)
+            refresh_skills_view(self._settings)
+            self._host_harnesses.clear()
+            await self._persist_settings()
+            self.projection.set_settings(self._settings)
+            await self._broadcast_snapshot()
+            return {"ok": True, "skill_count": len(self._settings.skills)}
+        if kind == "cmd.skills.remove_path":
+            raw = str(p.get("path", "")).strip()
+            self._settings.skill_paths = [x for x in self._settings.skill_paths if x != raw]
+            refresh_skills_view(self._settings)
+            self._host_harnesses.clear()
+            await self._persist_settings()
+            self.projection.set_settings(self._settings)
+            await self._broadcast_snapshot()
+            return {"ok": True}
+        if kind == "cmd.skills.toggle":
+            name = str(p.get("name", "")).strip()
+            for sk in self._settings.skills:
+                if sk.name == name:
+                    if "enabled" in p:
+                        sk.enabled = bool(p["enabled"])
+                    if "preload" in p:
+                        sk.preload = bool(p["preload"])
+                    break
+            self._host_harnesses.clear()
+            await self._persist_settings()
+            self.projection.set_settings(self._settings)
+            await self._broadcast_snapshot()
+            return {"ok": True}
+        raise ValueError(f"unsupported skills command: {kind}")
+
+    async def _persist_settings(self) -> None:
+        if isinstance(self.harness.store, SQLiteStore):
+            await self.harness.store.set_pack_state(
+                "app", "global", "server", "settings", self._settings.model_dump(mode="json")
+            )
+
+    async def _handle_pin(self, p: dict[str, Any]) -> dict[str, Any]:
+        run_id = str(p.get("run_id", ""))
+        fact = str(p.get("fact", "")).strip()
+        if not fact:
+            return {"ok": False}
+        handle = self.supervisor.get(run_id)
+        if handle is not None and fact not in handle.state.pinned_facts:
+            handle.state.pinned_facts.append(fact)
+        run_view = self.projection.snapshot.runs.get(run_id)
+        if run_view is not None and fact not in run_view.context.pinned_facts:
+            run_view.context.pinned_facts.append(fact)
+            self.projection.snapshot.seq += 1
+            await self._broadcast_snapshot()
+        return {"ok": True}
+
+    def _apply_provider_settings(
+        self, prov: ProviderSettingsView, *, api_key: str | None = None
+    ) -> None:
+        new_provider = OpenAIProvider(
+            base_url=prov.base_url,
+            model=prov.model,
+            api_key=api_key,
+            api_surface=prov.api_surface,
+            reasoning_effort=prov.reasoning_effort,
+        )
+        self.harness.engine.provider = new_provider
+        self._host_harnesses.clear()
+
+    async def _probe_provider(self, *, broadcast: bool = True) -> None:
+        prov = self.harness.engine.provider
+        health_fn = getattr(prov, "health", None)
+        if not callable(health_fn):
+            return
+        try:
+            cap = await health_fn()
+            self._settings.provider.healthy = bool(cap.healthy)
+            self._settings.provider.available_models = list(cap.models)
+            self._settings.provider.last_error = "" if cap.healthy else "Provider unreachable"
+        except Exception as exc:
+            self._settings.provider.healthy = False
+            self._settings.provider.last_error = str(exc)
+        if broadcast:
+            self.projection.set_settings(self._settings)
+            await self._broadcast_snapshot()
+
+    def register_upload(self, upload_id: str, path: Path, *, mime_type: str) -> None:
+        self._uploads[upload_id] = (path, mime_type)
+
+    def resolve_upload_path(self, upload_id: str) -> Path | None:
+        entry = self._uploads.get(upload_id)
+        return entry[0] if entry is not None else None
+
+    async def _resolve_attachments(
+        self, target: ExecutionTarget | None, raw_items: list[Any]
+    ) -> tuple[list[ContentPart], list[dict[str, Any]]]:
+        """Auto-inject attached files/ranges/images/changes into ContentParts + compact UI chips."""
+        parts: list[ContentPart] = []
+        chips: list[dict[str, Any]] = []
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
+            part, chip = await self._resolve_one_attachment(target, item)
+            if part is not None:
+                parts.append(part)
+            if chip is not None:
+                chips.append(chip)
+        return parts, chips
+
+    async def _resolve_one_attachment(
+        self, target: ExecutionTarget | None, item: dict[str, Any]
+    ) -> tuple[ContentPart | None, dict[str, Any] | None]:
+        kind = str(item.get("kind", "file"))
+        att_id = str(item.get("id") or new_id("att"))
+        path = str(item.get("path", "")).strip()
+        label = str(item.get("label") or path or kind)
+
+        if kind == "image":
+            upload_id = str(item.get("upload_id", "")).strip()
+            resolved = self.resolve_upload_path(upload_id) if upload_id else (Path(path) if path else None)
+            if resolved is None or not resolved.is_file():
+                return None, None
+            mime = str(item.get("mime_type") or "image/png")
+            url = str(item.get("url") or (f"/api/workspace/uploads/{upload_id}" if upload_id else ""))
+            return (
+                ImagePart(path=resolved.as_posix(), mime_type=mime, summary=label),
+                {"id": att_id, "kind": "image", "label": label, "path": resolved.as_posix(), "url": url, "mime_type": mime},
+            )
+
+        if kind == "range":
+            start_l = int(item.get("start_line") or 1)
+            end_l = int(item.get("end_line") or start_l)
+            content = str(item.get("content", ""))
+            if not content and target is not None and path:
+                content = await _read_line_range(target, path, start_l, end_l)
+            clipped = content[:16_000]
+            block = f"[Attached snippet: {path}:L{start_l}-L{end_l}]\n```\n{clipped}\n```"
+            return (
+                TextPart(block),
+                {
+                    "id": att_id,
+                    "kind": "range",
+                    "label": f"{Path(path).name}:L{start_l}-L{end_l}" if path else label,
+                    "path": path,
+                    "start_line": start_l,
+                    "end_line": end_l,
+                    "preview": clipped[:240],
+                    "line_count": len(clipped.splitlines()),
+                },
+            )
+
+        if kind == "pasted":
+            content = str(item.get("content", ""))
+            lines = len(content.splitlines())
+            clipped = content[:24_000]
+            return (
+                TextPart(f"[Attached pasted text ({lines} lines)]\n```\n{clipped}\n```"),
+                {"id": att_id, "kind": "pasted", "label": label or f"Pasted ({lines} lines)", "preview": clipped[:240], "line_count": lines},
+            )
+
+        if kind == "changes" and target is not None:
+            res = await target.exec_command(["git", "diff", "HEAD", "--unified=3"], timeout=15.0)
+            diff_text = (res.stdout or "(no uncommitted changes)")[:20_000]
+            return (
+                TextPart(f"[Attached current Git diff]\n```diff\n{diff_text}\n```"),
+                {"id": att_id, "kind": "changes", "label": "@GitChanges", "preview": diff_text[:200]},
+            )
+
+        if kind == "folder" and target is not None and path:
+            entries = await target.list_dir(path)
+            listing = "\n".join(f"{'d' if e.is_dir else 'f'} {e.path}" for e in entries[:100])
+            return (
+                TextPart(f"[Attached folder listing: {path}]\n```\n{listing}\n```"),
+                {"id": att_id, "kind": "folder", "label": Path(path).name + "/", "path": path, "preview": listing[:200]},
+            )
+
+        if kind == "file":
+            content = str(item.get("content", ""))
+            if not content and target is not None and path:
+                try:
+                    raw = await target.read_bytes(path, max_bytes=16_384)
+                    if b"\x00" not in raw[:2048]:
+                        content = raw.decode("utf-8", errors="replace").replace("\r\n", "\n")
+                except Exception:
+                    content = ""
+            note = f"\n... (truncated; read full file at {path})" if len(content) >= 16_000 else ""
+            block = f"[Attached file: {path}]\n```\n{content[:16_000]}{note}\n```" if content else f"[Referenced file: {path}]"
+            return (
+                TextPart(block),
+                {"id": att_id, "kind": "file", "label": Path(path).name if path else label, "path": path, "preview": content[:200], "line_count": len(content.splitlines())},
+            )
+
+        return None, None
+
+    def resolve_artifact_path(self, run_id: str, artifact_id: str) -> Path | None:
+        """Return the file path ONLY for an artifact explicitly registered on that run."""
+        run_view = self.projection.snapshot.runs.get(run_id)
+        if run_view is None:
+            return None
+        for art in run_view.artifacts:
+            if art.id == artifact_id and art.path:
+                candidate = Path(art.path)
+                if candidate.is_file():
+                    return candidate
+        return None
+
+    def _harness_for_host(self, host_id: str, *, read_only: bool = False) -> Harness:
+        cache_key = (host_id, read_only)
+        if cache_key in self._host_harnesses:
+            return self._host_harnesses[cache_key]
+        if self._harness_factory is not None:
+            built = self._harness_factory(host_id)
+        else:
+            # For unit tests injecting a custom Harness without live coding_harness rebuild
+            if host_id == "local" and not read_only and self._is_custom_injected_harness():
+                return self.harness
+            target = self.hosts.create_execution_target(host_id)
+            pol = self._settings.policy
+            budget = RunBudget(
+                max_turns=pol.max_turns,
+                max_seconds=pol.max_seconds,
+                context_window_tokens=pol.context_window_tokens,
+            )
+            built = coding_harness(
+                target.workspace,
+                provider=self.harness.engine.provider,
+                target=target,
+                store=self.harness.store,
+                budget=budget,
+                read_only=read_only,
+                mcp_gateway=self.mcp_gateway if self._settings.mcp_servers else None,
+                skill_paths=enabled_skill_paths(self._settings),
+                preloaded_skill_bodies=load_preloaded_skill_bodies(self._settings),
+                custom_system_prompt=self._settings.custom_system_prompt,
+                exec_policy=pol.default_exec_policy,
+                ask_tools=pol.ask_tools,
+                deny_tools=pol.deny_tools,
+                redact_secrets=pol.redact_secrets,
+                media_retention_turns=pol.media_retention_turns,
+                process_manager=self.processes,
+                host_directory=self._host_directory,
+                subagent_registry=self.subagents,
+                child_event_listener=self._on_run_event,
+                on_child_started=self._on_child_started,
+            )
+        if built.event_bus is not self.harness.event_bus:
+            built.event_bus.add_listener(self._on_run_event)
+        self._host_harnesses[cache_key] = built
+        return built
+
+    def _is_custom_injected_harness(self) -> bool:
+        """Preserve custom test/SDK harnesses that aren't backed by default coding_harness."""
+        return (
+            self.harness.profile_name != "default"
+            or (
+                self.harness.target is None
+                and not self._settings.mcp_servers
+                and not self._settings.skill_paths
+                and not self._settings.custom_system_prompt
+            )
+        )
+
+    async def send_debug_action(self, request_id: str, action: dict[str, Any]) -> bool:
+        async with self._lock:
+            if not self._clients:
+                return False
+            first_sender = next(iter(self._clients.values()))
+        msg = ServerMessage(
+            type="debug.action",
+            seq=self.projection.snapshot.seq,
+            payload={"request_id": request_id, "action": action},
+        ).model_dump(mode="json")
+        await first_sender(msg)
+        return True
+
+    async def _on_run_event(self, event: RunEvent) -> None:
+        patch = self.projection.apply_event(event)
+        self._patches.append(patch)
+        msg = ServerMessage(
+            type="state.patch",
+            seq=int(patch["seq"]),
+            payload=patch,
+        ).model_dump(mode="json")
+        await self._broadcast(msg)
+
+    async def broadcast_snapshot(self) -> None:
+        await self._broadcast_snapshot()
+
+    async def _broadcast_snapshot(self) -> None:
+        snap = self.projection.snapshot
+        msg = ServerMessage(
+            type="state.snapshot",
+            seq=snap.seq,
+            payload=snap.model_dump(mode="json"),
+        ).model_dump(mode="json")
+        await self._broadcast(msg)
+
+    async def _broadcast(self, msg: dict[str, Any]) -> None:
+        async with self._lock:
+            senders = list(self._clients.items())
+        dead: list[str] = []
+        for cid, sender in senders:
+            try:
+                await sender(msg)
+            except Exception:
+                dead.append(cid)
+        if dead:
+            async with self._lock:
+                for cid in dead:
+                    self._clients.pop(cid, None)
+
+    def _require_handle(self, run_id: str) -> Any:
+        handle = self.supervisor.get(run_id)
+        if handle is None:
+            raise KeyError(f"unknown run_id: {run_id}")
+        return handle
+
+    def _on_child_started(
+        self,
+        handle: RunHandle,
+        req: ChildRunRequest,
+        child_host_id: str,
+        child_model: str,
+    ) -> None:
+        """Immediately register a spawned child subagent into UIProjection so it streams live to the UI."""
+        parent = self.projection.snapshot.runs.get(req.parent_run_id)
+        thread_id = req.thread_id or (parent.thread_id if parent else self.projection.snapshot.active_thread_id)
+        try:
+            ws = self.hosts.get_config(child_host_id).workspace
+        except KeyError:
+            ws = parent.workspace if parent else "."
+        run_view = self.projection.register_run(
+            req.child_run_id,
+            thread_id,
+            parent_run_id=req.parent_run_id,
+            role=req.role.name,
+            background=req.background,
+            host_id=child_host_id,
+            workspace=ws,
+            model=child_model or self._settings.provider.model,
+            prompt=req.prompt,
+        )
+        patch = {
+            "type": "state.patch",
+            "seq": self.projection.snapshot.seq,
+            "payload": {"run_id": req.child_run_id, "run": run_view.model_dump(mode="json")},
+        }
+        self._patches.append(patch)
+        asyncio.create_task(self._broadcast(patch))
+
+    async def close(self) -> None:
+        self.harness.event_bus.remove_listener(self._on_run_event)
+        await self.subagents.close_all()
+        await self.supervisor.close()
+        await self.processes.close()
+        await self.mcp_gateway.close()
+        await self.hosts.close()
+
+
+async def _read_line_range(target: ExecutionTarget, path: str, start_line: int, end_line: int) -> str:
+    try:
+        raw = await target.read_bytes(path, max_bytes=256_000)
+        lines = raw.decode("utf-8", errors="replace").replace("\r\n", "\n").splitlines()
+        s = max(0, start_line - 1)
+        e = max(s + 1, end_line)
+        return "\n".join(lines[s:e])
+    except Exception:
+        return ""
+
+
+def _settings_from_harness(harness: Harness) -> SettingsView:
+    prov = harness.engine.provider
+    base_url = getattr(getattr(prov, "transport", None), "base_url", "http://127.0.0.1:8765/v1")
+    api_surface = getattr(prov, "api_surface", "responses")
+    effort = getattr(prov, "reasoning_effort", "off")
+    return SettingsView(
+        provider=ProviderSettingsView(
+            kind="openai",
+            base_url=str(base_url),
+            model=str(getattr(prov, "model", "gpt-5.6-sol")),
+            api_surface=cast(
+                Literal["responses", "chat"],
+                api_surface if api_surface in {"responses", "chat"} else "responses",
+            ),
+            reasoning_effort=cast(
+                Literal["off", "minimal", "low", "medium", "high", "xhigh"],
+                effort if effort in {"off", "minimal", "low", "medium", "high", "xhigh"} else "off",
+            ),
+        )
+    )

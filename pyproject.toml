@@ -1,0 +1,87 @@
+[project]
+name = "nanotask"
+version = "2.0.0a1"
+description = "Cross-platform, microkernel, SDK-first AI agent harness"
+readme = "README.md"
+requires-python = ">=3.11"
+license = {text = "MIT"}
+authors = [
+    {name = "NanoTask contributors"}
+]
+keywords = ["ai", "agent", "harness", "sdk", "automation"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+]
+
+dependencies = [
+    "pydantic>=2.10.0,<3.0.0",
+    "httpx>=0.28.0,<1.0.0",
+    "typer>=0.15.0,<1.0.0",
+]
+
+[project.optional-dependencies]
+mcp = [
+    "mcp>=1.26.0,<2.0.0",
+]
+server = [
+    "aiohttp>=3.9.0,<4.0.0",
+    "pywinpty>=2.0.0; sys_platform == 'win32'",
+]
+keyring = [
+    "keyring>=25.6.0,<26.0.0",
+]
+all = [
+    "nanotask[mcp,server,keyring]",
+]
+dev = [
+    "pytest>=9.0.0,<10.0.0",
+    "pytest-asyncio>=1.0.0,<2.0.0",
+    "ruff>=0.14.0,<1.0.0",
+    "mypy>=1.14.0,<2.0.0",
+]
+
+[project.scripts]
+nanotask = "nanotask.cli.main:app"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+artifacts = ["nanotask/ui_dist/**"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["nanotask"]
+artifacts = ["nanotask/ui_dist/**"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+exclude = [".venv", "ui"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "C901", "UP", "B"]
+ignore = ["E501"]
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+disallow_any_generics = true
+no_implicit_reexport = true
+packages = ["nanotask"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+pythonpath = ["."]
+testpaths = ["tests"]
+addopts = "--strict-markers"

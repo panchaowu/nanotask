@@ -1,0 +1,84 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (e.g. v2.0.0a1)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install Python & dev dependencies
+        run: python -m pip install --upgrade pip && pip install -e ".[all,dev]"
+      - name: Lint, typecheck & test Python
+        run: |
+          ruff check nanotask tests examples
+          mypy --python-version 3.12 nanotask
+          python -m nanotask.cli.main codegen --out ui/src/generated/protocol.ts --check
+          pytest -v
+      - name: Typecheck, test & build WebUI
+        working-directory: ui
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
+          npm run build
+
+  build-and-publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Build WebUI bundle and stage into nanotask/ui_dist
+        run: |
+          cd ui
+          npm ci
+          npm run build
+          cd ..
+          rm -rf nanotask/ui_dist
+          cp -r ui/dist nanotask/ui_dist
+      - name: Build Python wheel and sdist (with bundled WebUI)
+        run: |
+          python -m pip install --upgrade pip build
+          python -m build --outdir release-assets
+      - name: Package standalone WebUI dist archive & checksums
+        run: |
+          tar -czf release-assets/nanotask-ui-dist.tar.gz -C ui/dist .
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+      - name: Verify built wheel includes ui_dist
+        run: |
+          python -c "import glob, zipfile; w = glob.glob('release-assets/*.whl')[0]; z = zipfile.ZipFile(w); names = z.namelist(); assert any('ui_dist/index.html' in n for n in names), names[:20]; print('Wheel verified:', w, len(names), 'files')"
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, 'a') || contains(github.ref_name, 'alpha') || contains(github.ref_name, 'beta') || contains(github.ref_name, 'rc') }}
+          files: |
+            release-assets/*.whl
+            release-assets/*.tar.gz
+            release-assets/SHA256SUMS.txt

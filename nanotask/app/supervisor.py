@@ -1,0 +1,120 @@
+"""RunSupervisor & WorkspaceGuard: multi-run concurrency isolation and single-writer enforcement."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from nanotask.app.builder import Harness
+from nanotask.app.handle import RunHandle
+from nanotask.core import CancellationToken, ContentPart, Message
+
+
+class WorkspaceBusyError(RuntimeError):
+    """Raised when a second writer attempts to mutate a workspace already locked by an active run."""
+
+
+class WorkspaceGuard:
+    """Allows unlimited concurrent readers per workspace, but strictly at most one writer."""
+
+    def __init__(self) -> None:
+        self._writers: dict[str, str] = {}
+        self._readers: dict[str, set[str]] = {}
+
+    def acquire(self, workspace_id: str, run_id: str, *, read_only: bool = False) -> None:
+        if read_only:
+            self._readers.setdefault(workspace_id, set()).add(run_id)
+            return
+        holder = self._writers.get(workspace_id)
+        if holder is not None and holder != run_id:
+            raise WorkspaceBusyError(
+                f"Workspace '{workspace_id}' already has an active writer run: {holder}"
+            )
+        self._writers[workspace_id] = run_id
+
+    def release(self, workspace_id: str, run_id: str) -> None:
+        if self._writers.get(workspace_id) == run_id:
+            del self._writers[workspace_id]
+        readers = self._readers.get(workspace_id)
+        if readers is not None:
+            readers.discard(run_id)
+            if not readers:
+                del self._readers[workspace_id]
+
+    def active_writer(self, workspace_id: str) -> str | None:
+        return self._writers.get(workspace_id)
+
+
+class RunSupervisor:
+    """Coordinates concurrent Harness runs across workspaces/devices with clean shutdown."""
+
+    def __init__(self, *, max_concurrent_runs: int = 8) -> None:
+        self.max_concurrent_runs = max(1, max_concurrent_runs)
+        self.guard = WorkspaceGuard()
+        self._handles: dict[str, RunHandle] = {}
+        self._run_workspace: dict[str, str] = {}
+
+    def active_run_ids(self) -> tuple[str, ...]:
+        return tuple(rid for rid, h in self._handles.items() if not h.done)
+
+    def get(self, run_id: str) -> RunHandle | None:
+        return self._handles.get(run_id)
+
+    def start(
+        self,
+        harness: Harness,
+        prompt: str,
+        *,
+        workspace_id: str = "default",
+        read_only: bool = False,
+        parts: tuple[ContentPart, ...] = (),
+        user_metadata: Mapping[str, Any] | None = None,
+        prior_messages: tuple[Message, ...] | list[Message] = (),
+        thread_id: str | None = None,
+        deps: Mapping[str, Any] | None = None,
+        cancel: CancellationToken | None = None,
+    ) -> RunHandle:
+        if len(self.active_run_ids()) >= self.max_concurrent_runs:
+            raise RuntimeError(f"max concurrent runs reached ({self.max_concurrent_runs})")
+
+        handle = harness.start(
+            prompt,
+            parts=parts,
+            user_metadata=user_metadata,
+            prior_messages=prior_messages,
+            thread_id=thread_id,
+            deps=deps,
+            cancel=cancel,
+        )
+        try:
+            self.guard.acquire(workspace_id, handle.run_id, read_only=read_only)
+        except Exception:
+            handle.cancel("workspace busy")
+            raise
+
+        self._handles[handle.run_id] = handle
+        self._run_workspace[handle.run_id] = workspace_id
+        run_id = handle.run_id
+
+        def _release(_: object) -> None:
+            self.guard.release(workspace_id, run_id)
+
+        handle.add_done_callback(_release)
+        return handle
+
+    def cancel(self, run_id: str, reason: str = "cancelled") -> bool:
+        handle = self._handles.get(run_id)
+        if handle is None:
+            return False
+        handle.cancel(reason)
+        return True
+
+    async def close(self) -> None:
+        for handle in list(self._handles.values()):
+            if not handle.done:
+                handle.cancel("supervisor shutdown")
+        for handle in list(self._handles.values()):
+            try:
+                await handle.wait()
+            except Exception:
+                pass

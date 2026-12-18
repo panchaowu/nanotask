@@ -1,0 +1,117 @@
+@import "tailwindcss";
+
+/*
+ * Pure semantic design tokens.
+ * Default values match `warm-dark`; runtime themes & user overrides are injected via
+ * `ui/src/theme/presets.ts` so colors, fonts, density, and widths are 100% extensible.
+ */
+:root {
+  color-scheme: dark;
+  --nt-bg-canvas: #1a1918;
+  --nt-bg-sidebar: #141312;
+  --nt-bg-surface: #232220;
+  --nt-bg-surface-hover: #2c2b28;
+  --nt-bg-code: #151413;
+  --nt-bg-user: #2b2621;
+  --nt-border: #302f2b;
+  --nt-border-strong: #44423c;
+  --nt-ink-primary: #eceae4;
+  --nt-ink-secondary: #b0ada5;
+  --nt-ink-muted: #7d7a72;
+  --nt-accent: #d97757;
+  --nt-accent-hover: #e4896b;
+  --nt-accent-soft: rgba(217, 119, 87, 0.15);
+  --nt-accent-ink: #ffffff;
+  --nt-success: #52b788;
+  --nt-warning: #e0a458;
+  --nt-danger: #e06c75;
+
+  /* Shiki CSS-variables theme tokens (dynamically driven by ui/src/theme/presets.ts) */
+  --nt-syn-background: var(--nt-bg-code);
+  --nt-syn-foreground: var(--nt-ink-primary);
+  --nt-syn-token-keyword: #e07a5f;
+  --nt-syn-token-string: #8ecae6;
+  --nt-syn-token-string-expression: #8ecae6;
+  --nt-syn-token-comment: #7a7770;
+  --nt-syn-token-constant: #e9c46a;
+  --nt-syn-token-function: #b8c0ff;
+  --nt-syn-token-parameter: #f2cc8f;
+  --nt-syn-token-punctuation: #9a968e;
+  --nt-syn-token-link: #81b29a;
+  --nt-syn-token-inserted: var(--nt-success);
+  --nt-syn-token-deleted: var(--nt-danger);
+  --nt-syn-token-changed: var(--nt-warning);
+
+  --nt-font-sans: "Inter", "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", system-ui, -apple-system, sans-serif;
+  --nt-font-mono: "JetBrains Mono", "Cascadia Code", "Fira Code", "SF Mono", "Consolas", "Microsoft YaHei UI", ui-monospace, monospace;
+  --nt-font-size-base: 15px;
+  --nt-font-size-code: 13.5px;
+  --nt-read-width: 920px;
+}
+
+@theme {
+  --font-sans: var(--nt-font-sans);
+  --font-mono: var(--nt-font-mono);
+
+  --color-canvas: var(--nt-bg-canvas);
+  --color-sidebar: var(--nt-bg-sidebar);
+  --color-surface: var(--nt-bg-surface);
+  --color-surface-hover: var(--nt-bg-surface-hover);
+  --color-codebg: var(--nt-bg-code);
+  --color-usercard: var(--nt-bg-user);
+  --color-line: var(--nt-border);
+  --color-line-strong: var(--nt-border-strong);
+  --color-ink: var(--nt-ink-primary);
+  --color-ink-secondary: var(--nt-ink-secondary);
+  --color-ink-muted: var(--nt-ink-muted);
+  --color-accent: var(--nt-accent);
+  --color-accent-hover: var(--nt-accent-hover);
+  --color-accent-soft: var(--nt-accent-soft);
+  --color-accent-ink: var(--nt-accent-ink);
+  --color-ok: var(--nt-success);
+  --color-warn: var(--nt-warning);
+  --color-bad: var(--nt-danger);
+}
+
+html,
+body {
+  font-family: var(--nt-font-sans);
+  font-size: var(--nt-font-size-base);
+  line-height: 1.65;
+  background-color: var(--nt-bg-canvas);
+  color: var(--nt-ink-primary);
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+.nt-prose {
+  font-size: var(--nt-font-size-base);
+  line-height: 1.7;
+}
+
+.nt-code {
+  font-family: var(--nt-font-mono);
+  font-size: var(--nt-font-size-code);
+  line-height: 1.6;
+}
+
+.nt-shiki pre.shiki {
+  margin: 0;
+  padding: 0.875rem 1rem;
+  background-color: transparent !important;
+  font-family: var(--nt-font-mono);
+  font-size: var(--nt-font-size-code);
+  line-height: 1.6;
+  overflow-x: auto;
+}
+
+.nt-shiki.nt-shiki-wrap pre.shiki,
+.nt-shiki.nt-shiki-wrap pre.shiki code {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--nt-border-strong) transparent;
+}
