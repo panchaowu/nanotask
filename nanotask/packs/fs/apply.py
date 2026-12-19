@@ -13,6 +13,7 @@ from nanotask.packs.fs.patch import (
     parse_codex_patch,
     unified_diff,
 )
+from nanotask.platform.target import workspace_path
 
 
 @dataclass(frozen=True, slots=True)
@@ -22,13 +23,15 @@ class _Change:
     after: str | None
     destination: str | None = None
 
-    def artifact(self) -> Artifact:
-        path = self.destination or self.path
+    def artifact(self, target: ExecutionTarget) -> Artifact:
+        source = workspace_path(target, self.path)
+        destination = workspace_path(target, self.destination) if self.destination else None
+        path = destination or source
         action = "move" if self.destination else "add" if self.before is None else "delete" if self.after is None else "update"
-        diff = unified_diff(self.path, self.before, self.after, destination=self.destination)
+        diff = unified_diff(source, self.before, self.after, destination=destination)
         data = {"diff": diff, "operation": action}
         if self.destination is not None:
-            data["old_path"] = self.path
+            data["old_path"] = source
         return Artifact(kind="diff", title=f"{action} {path}", path=path, data=data)
 
     async def apply(self, target: ExecutionTarget) -> None:
@@ -99,7 +102,7 @@ async def apply_patch(target: ExecutionTarget, patch: str, ctx: ToolContext | No
         for change in changes:
             if change.after is not None:
                 change.after.encode("utf-8")
-            artifacts.append(change.artifact())
+            artifacts.append(change.artifact(target))
     except (ValueError, OSError) as exc:
         return ToolResult.error(f"Patch preflight failed: {exc}", call_id=call_id, name=name)
 

@@ -59,6 +59,10 @@ class OpenAIProvider:
     async def close(self) -> None:
         await self.transport.close()
 
+    @property
+    def configured_key(self) -> str | None:
+        return self.transport.headers.get("Authorization", "").removeprefix("Bearer ").strip() or None
+
     def with_model(self, model: str) -> OpenAIProvider:
         """Clone this provider targeting a different model while preserving endpoint, auth, and timeouts."""
         target_model = model.strip()

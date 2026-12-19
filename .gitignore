@@ -53,7 +53,8 @@ htmlcov/
 .ruff_cache/
 
 # Frontend
-node_modules/
+# Also ignore a dependency directory linked into a verification worktree.
+node_modules
 ui/dist/
 nanotask/ui_dist/
 *.tsbuildinfo

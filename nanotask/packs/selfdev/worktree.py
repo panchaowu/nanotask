@@ -133,7 +133,7 @@ class SelfDevManager:
     def list_worktrees(self) -> list[dict[str, Any]]:
         return [wt.snapshot() for wt in self._worktrees.values() if wt.path.exists()]
 
-    def _require(self, worktree_id: str) -> SelfDevWorktree:
+    def require_worktree(self, worktree_id: str) -> SelfDevWorktree:
         wt = self._worktrees.get(worktree_id)
         if wt is None or not wt.path.is_dir():
             raise KeyError(f"unknown or missing worktree_id: {worktree_id}")
@@ -150,7 +150,7 @@ class SelfDevManager:
         return h.hexdigest()
 
     async def diff(self, worktree_id: str) -> dict[str, Any]:
-        wt = self._require(worktree_id)
+        wt = self.require_worktree(worktree_id)
         st = await run_command(["git", "status", "--short"], cwd=wt.path, timeout=10.0)
         stat = await run_command(["git", "diff", "--stat", wt.base_ref], cwd=wt.path, timeout=15.0)
         patch = await run_command(["git", "diff", wt.base_ref], cwd=wt.path, timeout=20.0)
@@ -174,7 +174,7 @@ class SelfDevManager:
         run_ui: bool | None = None,
     ) -> dict[str, Any]:
         """Run project verification gate (custom verify.json / verify_cmd / auto-detected stack + optional NanoTask self-dev Canary)."""
-        wt = self._require(worktree_id)
+        wt = self.require_worktree(worktree_id)
         checks: list[dict[str, Any]] = []
 
         custom_checks = _load_custom_verify_checks(wt.path)
@@ -356,7 +356,7 @@ class SelfDevManager:
 
     async def apply(self, worktree_id: str, *, commit_message: str = "") -> dict[str, Any]:
         """Record last-known-good rollback ref, commit worktree, merge into main repo, and clean up."""
-        wt = self._require(worktree_id)
+        wt = self.require_worktree(worktree_id)
         if not wt.last_verify_ok or not wt.verified_fingerprint:
             raise RuntimeError(
                 f"Refusing to apply unverified worktree '{worktree_id}'. Run worktree(action='verify') first."

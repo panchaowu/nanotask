@@ -30,13 +30,24 @@ describe("semantic tool cards", () => {
 
   it("highlights Codex patch hunks and excludes file headers from totals", () => {
     render(<ToolCallCard {...defaults} toolName="apply_patch" argumentsObj={{ patch: "*** Begin Patch\n*** Update File: app.py\n@@ def f():\n--- old\n+++ new\n*** End Patch" }} output="Applied patch to 1 file(s):\napp.py" />);
-    const toggle = screen.getByRole("button", { name: /Apply patch/ });
+    const toggle = screen.getByRole("button", { name: /Patch app\.py/ });
     expect(within(toggle).getByText("+1")).toBeInTheDocument();
     expect(within(toggle).getByText("-1")).toBeInTheDocument();
     fireEvent.click(toggle);
     expect(screen.getByText("@@ def f():")).toHaveClass("text-accent");
     expect(screen.getByText("*** Update File: app.py")).not.toHaveClass("text-ok");
     expect(screen.getByText("+++ new")).toHaveClass("text-ok");
+  });
+
+  it("counts patch files and opens the first file", () => {
+    const onOpenFile = vi.fn();
+    render(<ToolCallCard {...defaults} toolName="apply_patch" onOpenFile={onOpenFile} output="Applied" argumentsObj={{
+      patch: "*** Begin Patch\r\n*** Add File: src/new.ts\r\n+text\r\n*** Delete File: src/old.ts\r\n*** End Patch",
+    }} />);
+    const toggle = screen.getByRole("button", { name: /Patch new\.ts \(\+1 files\)/ });
+    expect(within(toggle).getByText("2 files")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^new\.ts$/ }));
+    expect(onOpenFile).toHaveBeenCalledWith("src/new.ts", "");
   });
 
   it("renders command, cwd, exit status and separate output with copy actions", async () => {

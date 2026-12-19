@@ -9,6 +9,7 @@ from typing import Protocol
 
 from nanotask.core import ExecutionTarget, PackRegistrar, ToolContext, ToolResult, tool
 from nanotask.packs.shell.manager import BackgroundProcessManager
+from nanotask.platform.target import LocalTarget, active_worktree_target
 
 
 class ExecRecorder(Protocol):
@@ -44,7 +45,7 @@ class ShellPack:
     async def _run_and_record(
         self, command: str, *, cwd: str, timeout: float, ctx: ToolContext | None, host: str,
     ) -> ToolResult:
-        target = self.target
+        target = self.target if host else active_worktree_target(self.target, ctx)
         if host:
             if self.target_resolver is None:
                 raise ValueError(f"No target resolver configured for host {host!r}")
@@ -96,14 +97,16 @@ class ShellPack:
         )
         async def process(
             action: str, command: str = "", cwd: str = ".", process_id: str = "",
-            max_bytes: int = 16_384, reset: bool = False,
+            max_bytes: int = 16_384, reset: bool = False, ctx: ToolContext | None = None,
         ) -> str | ToolResult:
             payload: object
             if action == "start":
                 if not command.strip():
                     return ToolResult.error("command is required", name="process")
-                base = Path(self.target.workspace).resolve()
-                work = (base / cwd).resolve()
+                target = active_worktree_target(self.target, ctx)
+                base = Path(target.workspace).resolve()
+                work = (target.sandbox.resolve(cwd, must_exist=True) if isinstance(target, LocalTarget)
+                        else (base / cwd).resolve())
                 if not work.is_relative_to(base):
                     return ToolResult.error("cwd must be inside the workspace", name="process")
                 payload = (await bg.start(command, cwd=work)).snapshot()

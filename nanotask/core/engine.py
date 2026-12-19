@@ -172,6 +172,7 @@ class RunEngine:
             await self._emit(state, EventKind.TURN_STARTED, {"turn": state.turn})
 
             prompt_ctx = await self.context_assembler.build(state, self.tools.specs())
+            tracker.budget = self.budget
             prompt_ctx.ephemeral_tail.append(tracker.meter_line())
             await self._emit(state, EventKind.CONTEXT_BUILT, prompt_ctx.manifest)
 

@@ -132,7 +132,15 @@ export function describeTool(name: string, args: ToolArgs, output?: string, isEr
       if (isError) badges.push({ text: "not applied", tone: "warn" });
       else if (args.replace_all === true) badges.push({ text: "per replacement" });
       if (name === "apply_patch") {
-        return { ...base, kind: "edit", title: "Apply patch", activity: "Applying patch", diff };
+        const paths = lines(str("patch")).flatMap((line) => {
+          const path = /^\*\*\* (?:Add|Update|Delete) File: (.+)$/.exec(line)?.[1].trim();
+          return path ? [path] : [];
+        });
+        if (!paths.length) return { ...base, kind: "edit", title: "Apply patch", activity: "Applying patch", diff };
+        const first = basename(paths[0]);
+        const remaining = paths.length - 1;
+        if (remaining) badges.push({ text: `${paths.length} files` });
+        return { ...base, kind: "edit", title: `Patch ${first}${remaining ? ` (+${remaining} files)` : ""}`, activity: `Patching ${first}`, path: paths[0], diff };
       }
       return { ...base, kind: "edit", title: `Edit ${file}`, activity: `Editing ${file}`, path, diff };
     }

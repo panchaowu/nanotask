@@ -129,7 +129,9 @@ class ContextPack:
             name="mission_update",
             description=(
                 "Update the Living Mission Board (goal, dynamic phases, verified discoveries with evidence, "
-                "ruled-out dead ends, open questions, replan_reason). Set fold_completed_phase=True when "
+                "ruled-out dead ends, open questions, replan_reason). Fill in each completed phase's outcome "
+                "with its conclusion. A fold_summary or new verified discoveries can fill omitted outcomes. "
+                "Set fold_completed_phase=True when "
                 "finishing a phase to cleanly archive & fold earlier exploratory turns while keeping full findings."
             ),
         )
@@ -155,6 +157,7 @@ class ContextPack:
                 add_dead_ends=add_dead_ends,
                 open_questions=open_questions,
                 replan_reason=replan_reason,
+                fold_summary=fold_summary,
             )
             data = ledger.to_dict()
             ctx.state.pack_data["mission"] = data

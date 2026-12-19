@@ -123,11 +123,50 @@ describe("NanoTask V2 Full WebUI (Offline Fixture Replay + Tabs + Settings + Aut
     }
   });
 
+  it("sends shortcuts from the header and composer without saving settings", async () => {
+    const wsSend = vi.spyOn(NanoTaskWSClient.prototype, "send").mockImplementation(() => {});
+    const connect = vi.spyOn(NanoTaskWSClient.prototype, "connect").mockImplementation(() => {});
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({}));
+    try {
+      const { snapshot } = useAppStore.getState();
+      useAppStore.setState({ snapshot: { ...snapshot, settings: { ...snapshot.settings, provider: {
+        ...snapshot.settings.provider, available_models: ["example-fast", "example-deep"],
+      } } } });
+      render(<App />);
+      await waitFor(() => expect(connect).toHaveBeenCalled());
+      const [model, composerModel] = screen.getAllByRole("button", { name: /^Switch model:/ });
+      expect(composerModel).toBeInTheDocument();
+      fireEvent.click(model);
+      fireEvent.click(screen.getByRole("button", { name: "Refresh models" }));
+      expect(wsSend).toHaveBeenCalledWith({ type: "cmd.settings.update", payload: { refresh_models: true } });
+      fireEvent.click(screen.getByRole("button", { name: "high" }));
+      expect(wsSend).toHaveBeenCalledWith({ type: "cmd.settings.update", payload: { reasoning_effort: "high" } });
+      fireEvent.change(screen.getByRole("textbox", { name: "Search or enter model" }), { target: { value: "deep" } });
+      expect(screen.queryByRole("button", { name: "example-fast" })).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "example-deep" }));
+      expect(wsSend).toHaveBeenCalledWith({ type: "cmd.settings.update", payload: { model: "example-deep" } });
+      const [topWindow, composerWindow] = screen.getAllByRole("button", { name: "Context window: 128k" });
+      fireEvent.click(topWindow);
+      fireEvent.click(screen.getByRole("button", { name: "64k" }));
+      expect(wsSend).toHaveBeenCalledWith({ type: "cmd.policy.update", payload: { context_window_tokens: 64000 } });
+      fireEvent.click(composerWindow);
+      const custom = screen.getByRole("spinbutton", { name: "Custom context tokens" });
+      fireEvent.change(custom, { target: { value: "96001" } });
+      fireEvent.keyDown(custom, { key: "Enter" });
+      expect(wsSend).toHaveBeenCalledWith({ type: "cmd.policy.update", payload: { context_window_tokens: 96001 } });
+    } finally {
+      wsSend.mockRestore();
+      connect.mockRestore();
+      fetchMock.mockRestore();
+    }
+  });
+
   it("renders cumulative tokens and L2/L3 compactions from the context event", () => {
     useAppStore.getState().applyFixtureJsonl(SAMPLE_FIXTURE_JSONL);
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: /^context$/i }));
     expect(screen.getByText("Total Tokens: 120")).toBeInTheDocument();
+    expect(screen.getByText("10,000 / 128,000")).toBeInTheDocument();
     expect(screen.getByText("L2/L3 Compactions: 2")).toBeInTheDocument();
   });
 

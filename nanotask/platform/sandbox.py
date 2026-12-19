@@ -27,6 +27,7 @@ class PathSandbox:
         allow_outside_read: bool = False,
         extra_read_roots: Sequence[str | Path] = (),
         protect_git_dir: bool = True,
+        scope_prefix: Path | None = None,
     ) -> None:
         self.root = Path(root).resolve(strict=True)
         if not self.root.is_dir():
@@ -34,6 +35,13 @@ class PathSandbox:
         self.allow_outside_read = allow_outside_read
         self.extra_read_roots = tuple(Path(p).resolve(strict=False) for p in extra_read_roots)
         self.protect_git_dir = protect_git_dir
+        self.scope_prefix = scope_prefix
+
+    def normalize_path(self, path: str | Path) -> Path:
+        raw = Path(path)
+        if self.scope_prefix is not None and raw.is_relative_to(self.scope_prefix):
+            return raw.relative_to(self.scope_prefix)
+        return raw
 
     def resolve(
         self,
@@ -48,7 +56,7 @@ class PathSandbox:
         if os.name == "nt":
             self._check_windows_hazards(raw_str)
 
-        raw = Path(raw_str)
+        raw = self.normalize_path(raw_str)
         candidate = raw if raw.is_absolute() else self.root / raw
 
         # Check every existing ancestor and target symlink before allowing writes.

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   ArrowDown,
   Bot,
@@ -32,6 +32,7 @@ interface Props {
   runs: RunView[];
   activeRun: RunView | null;
   modelName: string;
+  quickControls?: ReactNode;
   activeHostId: string;
   selectedFilePath: string;
   token: string;
@@ -71,6 +72,7 @@ export function TimelinePanel({
   runs,
   activeRun,
   modelName,
+  quickControls,
   activeHostId,
   selectedFilePath,
   token,
@@ -882,12 +884,12 @@ export function TimelinePanel({
             />
           )}
 
-          <div className="flex items-center justify-between px-1 text-xs text-ink-muted">
-            <span className="truncate">
-              Target <strong className="font-mono text-ink-secondary">{activeHostId}</strong> · Model{" "}
-              <strong className="font-mono text-ink-secondary">{modelName}</strong>
+          <div className="flex flex-wrap items-center justify-between gap-1 px-1 text-xs text-ink-muted">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="hidden truncate sm:inline">Target <strong className="font-mono text-ink-secondary">{activeHostId}</strong></span>
+              {quickControls}
               {uploading && <span className="ml-2 text-accent">Uploading...</span>}
-            </span>
+            </div>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"

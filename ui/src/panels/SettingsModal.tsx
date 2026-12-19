@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { ContextWindowPresets } from "./QuickModelBar";
 import {
   BookOpen,
   CheckCircle2,
@@ -706,6 +707,9 @@ export function SettingsModal({
                   }
                   className="w-full rounded-lg border border-line-strong bg-canvas px-3 py-2 font-mono text-sm text-ink focus:border-accent focus:outline-none"
                 />
+                <ContextWindowPresets value={policyDraft.context_window_tokens} onSelect={(tokens) =>
+                  setPolicyDraft({ ...policyDraft, context_window_tokens: tokens })
+                } />
               </div>
               <div className="space-y-1.5">
                 <label className="font-medium text-ink-secondary">

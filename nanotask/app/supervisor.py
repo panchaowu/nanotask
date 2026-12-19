@@ -58,6 +58,9 @@ class RunSupervisor:
     def active_run_ids(self) -> tuple[str, ...]:
         return tuple(rid for rid, h in self._handles.items() if not h.done)
 
+    def resumable_handles(self) -> tuple[RunHandle, ...]:
+        return tuple(h for h in self._handles.values() if not h.status.is_terminal)
+
     def get(self, run_id: str) -> RunHandle | None:
         return self._handles.get(run_id)
 

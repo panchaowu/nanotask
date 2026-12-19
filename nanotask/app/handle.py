@@ -48,6 +48,10 @@ class RunHandle:
         return self.state.run_id
 
     @property
+    def engine(self) -> RunEngine:
+        return self._engine
+
+    @property
     def status(self) -> RunStatus:
         return self.state.status
 

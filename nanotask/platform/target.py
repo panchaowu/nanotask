@@ -10,6 +10,7 @@ import shlex
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 
+from nanotask.core import ExecutionTarget, ToolContext
 from nanotask.core.cancellation import CancellationToken
 from nanotask.core.protocols import CommandResult, FileStat
 from nanotask.platform.process import run_command
@@ -27,14 +28,26 @@ class LocalTarget:
         name: str = "local",
         allow_outside_read: bool = False,
         extra_read_roots: Sequence[str | Path] = (),
+        scope_prefix: Path | None = None,
     ) -> None:
         self.name = name
         self.sandbox = PathSandbox(
             workspace,
             allow_outside_read=allow_outside_read,
             extra_read_roots=extra_read_roots,
+            scope_prefix=scope_prefix,
         )
         self.workspace = str(self.sandbox.root)
+
+    def scoped(self, rel_subdir: str) -> LocalTarget:
+        """Derive a strictly contained workspace with repository-relative paths."""
+        prefix = Path(rel_subdir)
+        if prefix.anchor or ".." in prefix.parts:
+            raise SandboxViolationError(f"invalid scope: {rel_subdir}")
+        root = self.sandbox.resolve(prefix, write=True, must_exist=True)
+        if root == self.sandbox.root or not root.is_dir():
+            raise SandboxViolationError(f"scope must be a subdirectory: {rel_subdir}")
+        return LocalTarget(root, name=self.name, scope_prefix=prefix)
 
     async def read_bytes(self, path: str, *, max_bytes: int | None = None) -> bytes:
         target = self.sandbox.resolve(path, write=False, must_exist=True)
@@ -153,6 +166,25 @@ class LocalTarget:
 
     async def close(self) -> None:
         return None
+
+
+def active_worktree_target(target: ExecutionTarget, ctx: ToolContext | None) -> ExecutionTarget:
+    if not isinstance(target, LocalTarget) or ctx is None:
+        return target
+    binding = ctx.state.pack_data.get("active_worktree")
+    if binding is None:
+        return target
+    scoped = target.scoped(binding["rel_path"])
+    if Path(scoped.workspace) != Path(binding["path"]):
+        raise SandboxViolationError("active worktree path changed; reactivate the worktree")
+    return scoped
+
+
+def workspace_path(target: ExecutionTarget, path: str) -> str:
+    """Strip an active scope's redundant prefix from tool arguments and labels."""
+    if isinstance(target, LocalTarget) and target.sandbox.scope_prefix is not None:
+        return target.sandbox.display_path(target.sandbox.resolve(path))
+    return path
 
 
 class SSHTarget:

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from nanotask.core import ExecutionTarget
+from nanotask.platform.target import LocalTarget
 
 
 def _find_tool(name: str) -> list[str] | None:
@@ -34,6 +35,8 @@ async def run_diagnostics(
         clean = raw.strip()
         if not clean:
             continue
+        if isinstance(target, LocalTarget):
+            clean = str(target.sandbox.resolve(clean))
         suffix = Path(clean).suffix.casefold()
         if suffix in {".py", ".pyi"}:
             py_paths.append(clean)

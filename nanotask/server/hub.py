@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections import deque
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Literal, cast
 
@@ -15,6 +16,7 @@ from nanotask.core import (
     ImagePart,
     Message,
     RunBudget,
+    RunEngine,
     RunEvent,
     TextPart,
     new_id,
@@ -125,6 +127,7 @@ class ControlPlaneHub:
         self._fork_contexts: dict[str, dict[str, Any]] = {}
         self._harness_factory = harness_factory
         self._host_harnesses: dict[tuple[str, bool], Harness] = {}
+        self._child_handles: dict[str, RunHandle] = {}
         self._host_probe_state: dict[str, tuple[bool, str, str]] = {"local": (True, "", "")}
         self._hidden_hosts: set[str] = set()
         self._host_directory = _HubHostDirectory(self)
@@ -151,7 +154,8 @@ class ControlPlaneHub:
                 self._settings = loaded
                 refresh_skills_view(self._settings)
                 self.projection.set_settings(self._settings)
-                self._apply_provider_settings(loaded.provider)
+                self._apply_provider_settings(loaded.provider, self._configured_provider_key())
+                self._update_context_window(loaded.policy.context_window_tokens)
                 if self._settings.mcp_servers:
                     self.mcp_gateway = await rebuild_mcp_gateway(self.mcp_gateway, self._settings)
                     self.projection.set_settings(self._settings)
@@ -321,6 +325,8 @@ class ControlPlaneHub:
             return await self._handle_skills_command(cmd.type, p)
         if cmd.type == "cmd.policy.update":
             apply_policy_update(self._settings.policy, p)
+            if "context_window_tokens" in p:
+                self._update_context_window(self._settings.policy.context_window_tokens)
             self._host_harnesses.clear()
             await self._persist_settings()
             self.projection.set_settings(self._settings)
@@ -795,6 +801,8 @@ class ControlPlaneHub:
 
         if kind == "cmd.settings.update":
             prov = self._settings.provider
+            old_url = prov.base_url
+            current_key = self._configured_provider_key()
             if p.get("base_url"):
                 prov.base_url = str(p["base_url"]).strip()
             if p.get("model"):
@@ -808,9 +816,12 @@ class ControlPlaneHub:
                 )
             if "custom_system_prompt" in p:
                 self._settings.custom_system_prompt = str(p["custom_system_prompt"])
-            api_key = str(p.get("api_key", "")).strip() or None
-            self._apply_provider_settings(prov, api_key=api_key)
-            await self._probe_provider(broadcast=False)
+            key = (str(p["api_key"] or "").strip() or None) if "api_key" in p else current_key
+            self._apply_provider_settings(prov, key)
+            if old_url != prov.base_url or current_key != key:
+                prov.available_models = []
+            if not prov.available_models or p.get("refresh_models") is True:
+                await self._probe_provider(broadcast=False)
             await self._persist_settings()
             self.projection.set_settings(self._settings)
             await self._broadcast_snapshot()
@@ -928,18 +939,42 @@ class ControlPlaneHub:
             await self._broadcast_snapshot()
         return {"ok": True}
 
-    def _apply_provider_settings(
-        self, prov: ProviderSettingsView, *, api_key: str | None = None
-    ) -> None:
+    def _configured_provider_key(self) -> str | None:
+        provider = self.harness.engine.provider
+        return provider.configured_key if isinstance(provider, OpenAIProvider) else None
+
+    def _apply_provider_settings(self, prov: ProviderSettingsView, key: str | None) -> None:
+        current = self.harness.engine.provider
+        if isinstance(current, OpenAIProvider) and current.transport.base_url == prov.base_url.rstrip("/") and current.configured_key == key:
+            current.model = prov.model
+            current.reasoning_effort = prov.reasoning_effort
+            current.api_surface = prov.api_surface
+            return
         new_provider = OpenAIProvider(
             base_url=prov.base_url,
             model=prov.model,
-            api_key=api_key,
+            api_key=key,
             api_surface=prov.api_surface,
             reasoning_effort=prov.reasoning_effort,
         )
         self.harness.engine.provider = new_provider
         self._host_harnesses.clear()
+
+    @staticmethod
+    def _set_engine_window(engine: RunEngine, tokens: int) -> None:
+        if engine.budget.context_window_tokens != tokens:
+            engine.budget = replace(engine.budget, context_window_tokens=tokens)
+        assembler = engine.context_assembler
+        if hasattr(assembler, "context_window_tokens"):
+            assembler.context_window_tokens = tokens
+
+    def _update_context_window(self, tokens: int) -> None:
+        self._set_engine_window(self.harness.engine, tokens)
+        for harness in self._host_harnesses.values():
+            self._set_engine_window(harness.engine, tokens)
+        for handle in (*self.supervisor.resumable_handles(), *self._child_handles.values()):
+            self._set_engine_window(handle.engine, tokens)
+        self.projection.update_context_window(tokens)
 
     async def _probe_provider(self, *, broadcast: bool = True) -> None:
         prov = self.harness.engine.provider
@@ -1127,6 +1162,7 @@ class ControlPlaneHub:
             )
         if built.event_bus is not self.harness.event_bus:
             built.event_bus.add_listener(self._on_run_event)
+        self._set_engine_window(built.engine, self._settings.policy.context_window_tokens)
         self._host_harnesses[cache_key] = built
         return built
 
@@ -1226,7 +1262,14 @@ class ControlPlaneHub:
             "host_id": child_host_id, "workspace": ws, "role": req.role.name,
             "background": req.background, "read_only": not req.role.can_write,
         }
-        handle.add_done_callback(lambda _: self._schedule_reload_if_idle())
+        self._child_handles[handle.run_id] = handle
+        self._set_engine_window(handle.engine, self._settings.policy.context_window_tokens)
+
+        def on_done(_: object) -> None:
+            self._child_handles.pop(handle.run_id, None)
+            self._schedule_reload_if_idle()
+
+        handle.add_done_callback(on_done)
         patch = {
             "type": "state.patch",
             "seq": self.projection.snapshot.seq,

@@ -150,6 +150,16 @@ def _parse_phases(phases: Any) -> list[MissionPhase]:
     return parsed
 
 
+def _fill_outcomes(phases: list[MissionPhase], previous: dict[str, MissionPhase], summary: str) -> None:
+    if len(summary) > 300:
+        summary = summary[:299].rstrip() + "…"
+    for phase in phases:
+        if phase.status != "completed" or phase.outcome:
+            continue
+        before = previous.get(phase.id)
+        phase.outcome = before.outcome if before is not None and before.status == "completed" else summary
+
+
 def apply_mission_update(
     ledger: MissionLedger,
     *,
@@ -159,11 +169,14 @@ def apply_mission_update(
     add_dead_ends: Any = None,
     open_questions: Any = None,
     replan_reason: str = "",
+    fold_summary: str = "",
 ) -> MissionLedger:
     """Apply an incremental or full dynamic replan update to a MissionLedger in-place."""
     if goal is not None and goal.strip():
         ledger.goal = goal.strip()
 
+    previous = {phase.id: phase for phase in ledger.phases}
+    discovery_count = len(ledger.discoveries)
     if phases is not None:
         parsed_phases = _parse_phases(phases)
         if parsed_phases:
@@ -190,6 +203,11 @@ def apply_mission_update(
                         status=status,
                     )
                 )
+
+    summary = " ".join(fold_summary.split()) or "; ".join(
+        d.fact for d in ledger.discoveries[discovery_count:] if d.status == "verified"
+    )
+    _fill_outcomes(ledger.phases, previous, summary)
 
     if add_dead_ends is not None:
         existing_dead = {x.casefold() for x in ledger.dead_ends}

@@ -24,6 +24,7 @@ import { ApprovalBanner } from "./panels/ApprovalBanner";
 import { ArtifactPanel } from "./panels/ArtifactPanel";
 import { AuthGate } from "./panels/AuthGate";
 import { ContextMeter } from "./panels/ContextMeter";
+import { QuickModelBar } from "./panels/QuickModelBar";
 import { DiffAuditPanel } from "./panels/DiffAuditPanel";
 import { FileTreePanel } from "./panels/FileTreePanel";
 import { FileViewerPanel } from "./panels/FileViewerPanel";
@@ -428,6 +429,18 @@ export function App() {
     clientRef.current?.send({ type, payload });
   };
 
+  const setContextWindow = (tokens: number) => send("cmd.policy.update", { context_window_tokens: tokens });
+  const quickControls = (placement: "above" | "below") => (
+    <QuickModelBar
+      provider={providerSettings}
+      windowTokens={snapshot.settings.policy.context_window_tokens}
+      occupancy={activeRun?.status === "running" ? activeRun.context.occupancy_pct : undefined}
+      placement={placement}
+      onProvider={(payload) => send("cmd.settings.update", payload)}
+      onWindow={setContextWindow}
+    />
+  );
+
   const configureWorkspace = (hostId: string, workspace: string) => {
     send("cmd.host.configure", { host_id: hostId, workspace });
     // FileTreePanel reloads on the new workspace from the server snapshot.
@@ -495,6 +508,7 @@ export function App() {
         runs={threadRuns}
         activeRun={activeRun}
         modelName={providerSettings.model}
+        quickControls={quickControls("above")}
         activeHostId={snapshot.active_host_id}
         selectedFilePath={selectedFilePath}
         token={token}
@@ -611,6 +625,7 @@ export function App() {
             {activeRun ? (
               <ContextMeter
                 context={activeRun.context}
+                onWindowChange={setContextWindow}
                 systemPrompt={activeRun.system_prompt}
                 tools={activeRun.tools}
                 onPinFact={(fact) =>
@@ -978,9 +993,7 @@ export function App() {
               {snapshot.hosts.length > 1 ? ` · ${snapshot.hosts.length} devices` : ""}
             </button>
             <span className="hidden text-ink-muted sm:inline">·</span>
-            <span className="hidden truncate font-mono text-xs text-ink sm:inline">
-              {providerSettings.model}
-            </span>
+            {quickControls("below")}
           </div>
 
           <div className="flex flex-wrap items-center gap-1">

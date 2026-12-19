@@ -7,6 +7,7 @@ import fnmatch
 import os
 import re
 from collections.abc import AsyncIterator
+from itertools import pairwise
 from pathlib import Path, PurePosixPath
 
 from nanotask.core.cancellation import CancellationToken
@@ -15,6 +16,21 @@ from nanotask.platform.sandbox import SandboxViolationError
 from nanotask.platform.target import LocalTarget, SSHTarget
 
 _MAX_FILE_BYTES = 2_000_000
+_NOISE = (".venv", "venv", "node_modules", "__pycache__", ".mypy_cache",
+          ".pytest_cache", ".ruff_cache", "ui_dist")
+
+
+def _exclusions(root: str) -> tuple[str, ...]:
+    noise = (*_NOISE, ".nanotask/worktrees")
+    return (".git",) if _excluded(root, noise) else (".git", *noise)
+
+
+def _excluded(path: str, exclusions: tuple[str, ...]) -> bool:
+    parts = PurePosixPath(path.casefold()).parts
+    return any(p in exclusions for p in parts) or (
+        ".nanotask/worktrees" in exclusions and ".nanotask/worktrees" in
+        (f"{a}/{b}" for a, b in pairwise(parts))
+    )
 
 
 def _render(hits: list[str], cap: int) -> str:
@@ -57,7 +73,9 @@ async def _ripgrep(
         "rg", "--no-config", "--no-follow", "--no-ignore", "--hidden", "--color=never",
         "--no-heading", "--with-filename", "--line-number", "--sort=path", "--path-separator=/",
         "--max-filesize", str(_MAX_FILE_BYTES), "--max-count", str(cap),
-        "--glob=" + glob_pattern, "--iglob=!.git", "-e", pattern, "--", ".",
+        "--glob=" + glob_pattern,
+        *(f"--iglob=!{name}" if "/" not in name else f"--iglob=!**/{name}" for name in _exclusions(root)),
+        "-e", pattern, "--", ".",
     ]
     try:
         result = await target.exec_command(argv, cwd=root, timeout=15.0, cancel=cancel)
@@ -72,16 +90,17 @@ async def _ripgrep(
     return [prefix + line.removeprefix("./").removesuffix("\r") for line in lines if line]
 
 
-def _local_paths(base: Path, glob_pattern: str) -> list[str]:
+def _local_paths(base: Path, glob_pattern: str, exclusions: tuple[str, ...]) -> list[str]:
     paths = []
     for current, dirs, files in os.walk(base, followlinks=False):
         directory = Path(current)
-        dirs[:] = [name for name in dirs if name.casefold() != ".git" and not (directory / name).is_symlink()]
+        dirs[:] = [name for name in dirs if not (directory / name).is_symlink()
+                   and not _excluded((directory / name).relative_to(base).as_posix(), exclusions)]
         for name in files:
             candidate = directory / name
-            if name.casefold() == ".git" or candidate.is_symlink():
-                continue
             rel = candidate.relative_to(base).as_posix()
+            if _excluded(rel, exclusions) or candidate.is_symlink():
+                continue
             if _matches_glob(rel, glob_pattern):
                 paths.append(rel)
     return sorted(paths)
@@ -90,8 +109,9 @@ def _local_paths(base: Path, glob_pattern: str) -> list[str]:
 async def _fallback_paths(
     target: ExecutionTarget, glob_pattern: str, root: str, cancel: CancellationToken | None,
 ) -> AsyncIterator[str]:
+    exclusions = _exclusions(root)
     if isinstance(target, LocalTarget):
-        for rel in await asyncio.to_thread(_local_paths, target.sandbox.root / root, glob_pattern):
+        for rel in await asyncio.to_thread(_local_paths, target.sandbox.root / root, glob_pattern, exclusions):
             path = (PurePosixPath(root) / rel).as_posix()
             resolved = target.sandbox.resolve(path)
             if resolved == target.sandbox.root / path:
@@ -99,8 +119,13 @@ async def _fallback_paths(
         return
     if isinstance(target, SSHTarget):
         # find does not follow symlinks; emit only regular files, with NUL separators.
+        prune: list[str] = []
+        for name in exclusions:
+            if prune:
+                prune.append("-o")
+            prune.extend(["-ipath", f"*/{name}"] if "/" in name else ["-iname", name])
         result = await target.exec_command(
-            ["find", ".", "-iname", ".git", "-prune", "-o", "-type", "f", "-print0"],
+            ["find", ".", "(", *prune, ")", "-prune", "-o", "-type", "f", "-print0"],
             cwd=root, timeout=15.0, cancel=cancel,
         )
         if result.exit_code != 0:
@@ -112,7 +137,8 @@ async def _fallback_paths(
                     yield (PurePosixPath(root) / rel).as_posix()
         return
     for path in await target.glob(glob_pattern, root=root):
-        if any(part.casefold() == ".git" for part in PurePosixPath(path).parts):
+        candidate = PurePosixPath(path)
+        if _excluded(candidate.relative_to(root).as_posix() if candidate.is_relative_to(root) else path, exclusions):
             continue
         yield path
 

@@ -10,6 +10,7 @@ from nanotask.server.protocol import (
     ApprovalView,
     ArtifactView,
     AttachmentView,
+    ContextMeterView,
     HostView,
     MissionView,
     RunView,
@@ -58,6 +59,12 @@ class UIProjection:
 
     def set_settings(self, settings: SettingsView) -> None:
         self._state.settings = settings
+        self._state.seq += 1
+
+    def update_context_window(self, tokens: int) -> None:
+        for run in self._state.runs.values():
+            run.context.context_window_tokens = tokens
+            _update_occupancy(run)
         self._state.seq += 1
 
     def set_last_undo(self, snapshot_id: str, label: str = "") -> None:
@@ -216,6 +223,7 @@ class UIProjection:
                 user_prompt=prompt,
                 checkpoint_snapshot_id=checkpoint_snapshot_id,
                 checkpoint_backend=checkpoint_backend,
+                context=ContextMeterView(context_window_tokens=self._state.settings.policy.context_window_tokens),
                 status="created",
             )
             self._state.runs[run_id] = run
@@ -233,7 +241,10 @@ class UIProjection:
     def apply_event(self, event: RunEvent) -> dict[str, Any]:
         run = self._state.runs.get(event.run_id)
         if run is None:
-            run = RunView(run_id=event.run_id, thread_id=event.run_id, status="running")
+            run = RunView(
+                run_id=event.run_id, thread_id=event.run_id, status="running",
+                context=ContextMeterView(context_window_tokens=self._state.settings.policy.context_window_tokens),
+            )
             self._state.runs[event.run_id] = run
             if not self._state.active_run_id:
                 self._state.active_run_id = event.run_id
@@ -398,13 +409,18 @@ def _apply_context_built(run: RunView, p: dict[str, Any]) -> None:
     ctx.context_window_tokens = int(p.get("context_window_tokens", ctx.context_window_tokens))
     ctx.last_real_input_tokens = int(p.get("last_real_input_tokens", ctx.last_real_input_tokens))
     ctx.last_cached_tokens = int(p.get("last_cached_tokens", ctx.last_cached_tokens))
-    ctx.occupancy_pct = float(p.get("occupancy_pct", ctx.occupancy_pct))
+    _update_occupancy(run)
     ctx.decayed_images = int(p.get("decayed_images", ctx.decayed_images))
     if p.get("l2_cleared", 0) or p.get("l3_folded", False):
         ctx.compactions += 1
     _apply_pinned_facts(run, p.get("pinned_facts"))
     if ctx.last_real_input_tokens > 0:
         ctx.cache_hit_pct = round((ctx.last_cached_tokens / ctx.last_real_input_tokens) * 100.0, 1)
+
+
+def _update_occupancy(run: RunView) -> None:
+    ctx = run.context
+    ctx.occupancy_pct = round(100 * (ctx.last_real_input_tokens or ctx.estimated_tokens) / max(1, ctx.context_window_tokens), 1)
 
 
 def _apply_pinned_facts(run: RunView, facts: Any) -> None:
@@ -446,6 +462,7 @@ def _apply_model_completed(
             run.context.last_real_input_tokens = inp
             run.context.last_cached_tokens = cached
             run.context.cache_hit_pct = round((cached / inp) * 100.0, 1)
+            _update_occupancy(run)
 
 
 def _apply_tool_started(run: RunView, p: dict[str, Any], timestamp: str) -> None:

@@ -175,9 +175,29 @@ async def test_ssh_grep_argv_and_fallback(monkeypatch: pytest.MonkeyPatch) -> No
     assert command.startswith("cd '/workspace/sub with space' && rg ")
     assert " --no-config --no-follow " in command and " -e '--grep!' -- ." in command
     assert " -type f -print0" in ssh.await_args_list[3].args[0]
+    assert "--iglob=!node_modules" in command
+    assert "-iname node_modules" in ssh.await_args_list[3].args[0]
     with pytest.raises(SandboxViolationError):
         await grep_target(target, "anything", root="../outside")
     assert ssh.await_count == 6
+
+
+@pytest.mark.parametrize("python_fallback", [False, True])
+async def test_grep_prunes_noise_unless_explicitly_requested(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, python_fallback: bool,
+) -> None:
+    for folder in ("src", "node_modules/pkg", "nested/.venv", ".nanotask/worktrees/wt", "ui_dist"):
+        directory = tmp_path / folder
+        directory.mkdir(parents=True)
+        (directory / "hit.txt").write_text("needle\n", encoding="utf-8")
+    target = LocalTarget(tmp_path)
+    if python_fallback:
+        monkeypatch.setattr(target, "exec_command", AsyncMock(side_effect=FileNotFoundError("rg")))
+    elif not shutil.which("rg"):
+        pytest.skip("ripgrep not installed")
+    assert await grep_target(target, "needle") == "src/hit.txt:1:needle"
+    assert await grep_target(target, "needle", root="node_modules/pkg") == "node_modules/pkg/hit.txt:1:needle"
+    assert await grep_target(target, "needle", root=".nanotask/worktrees/wt") == ".nanotask/worktrees/wt/hit.txt:1:needle"
 
 
 async def test_ssh_patch_preflight_rejects_symlink_without_writes(monkeypatch: pytest.MonkeyPatch) -> None:

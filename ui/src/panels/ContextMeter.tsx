@@ -1,15 +1,17 @@
 import { useState } from "react";
 import { Cpu, ImageOff, Pin, Zap } from "lucide-react";
 import type { ContextMeterView } from "../generated/protocol";
+import { ContextWindowPresets } from "./QuickModelBar";
 
 interface Props {
   context: ContextMeterView;
   systemPrompt?: string;
   tools?: string[];
   onPinFact?: (fact: string) => void;
+  onWindowChange: (tokens: number) => void;
 }
 
-export function ContextMeter({ context, systemPrompt = "", tools = [], onPinFact }: Props) {
+export function ContextMeter({ context, systemPrompt = "", tools = [], onPinFact, onWindowChange }: Props) {
   const [factDraft, setFactDraft] = useState("");
   const barPct = Math.min(100, Math.max(0, context.occupancy_pct));
   const barColor = barPct >= 80 ? "bg-bad" : barPct >= 60 ? "bg-warn" : "bg-accent";
@@ -39,9 +41,9 @@ export function ContextMeter({ context, systemPrompt = "", tools = [], onPinFact
 
       <div className="grid grid-cols-2 gap-2.5 text-xs">
         <div className="rounded-lg border border-line bg-codebg p-2.5">
-          <div className="text-ink-muted">Real Input Tokens</div>
+          <div className="text-ink-muted">Real Input Tokens / Context Window</div>
           <div className="mt-0.5 font-mono text-sm font-medium text-ink">
-            {context.last_real_input_tokens.toLocaleString()}
+            {context.last_real_input_tokens.toLocaleString()} / {context.context_window_tokens.toLocaleString()}
           </div>
         </div>
         <div className="rounded-lg border border-line bg-codebg p-2.5">
@@ -62,6 +64,8 @@ export function ContextMeter({ context, systemPrompt = "", tools = [], onPinFact
           L2/L3 Compactions: {context.compactions ?? 0}
         </span>
       </div>
+
+      <ContextWindowPresets value={context.context_window_tokens} onSelect={onWindowChange} />
 
       {context.decayed_images > 0 && (
         <div className="flex items-center gap-2 rounded-lg border border-line bg-codebg px-3 py-2 text-xs text-ink-secondary">

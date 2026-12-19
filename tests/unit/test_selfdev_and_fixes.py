@@ -10,9 +10,18 @@ import pytest
 from aiohttp.test_utils import TestClient, TestServer
 
 from nanotask.app import HostConfig, HostRegistry, RunSupervisor, coding_harness
-from nanotask.core import ProviderResponse, ReplayProvider, ToolCall
+from nanotask.core import (
+    CancellationToken,
+    ProviderResponse,
+    ReplayProvider,
+    RunState,
+    ToolCall,
+    ToolContext,
+    ToolResult,
+)
 from nanotask.packs import LAST_KNOWN_GOOD_REF, SelfDevManager
 from nanotask.platform import LocalTarget, WorkspaceSnapshotManager
+from nanotask.platform.sandbox import SandboxViolationError
 from nanotask.providers import HTTPTransport, ProviderError
 from nanotask.server import ControlPlaneHub, create_web_app
 from nanotask.storage import SQLiteStore
@@ -68,6 +77,38 @@ async def test_git_snapshot_preview_gives_clear_error_when_workspace_is_not_git(
 
     with pytest.raises(RuntimeError, match="not a Git repository"):
         await mgr.preview_restore(LocalTarget(non_git_ws), rec.snapshot_id)
+
+
+async def test_active_worktree_switches_tools_and_cleans_artifact_paths(tmp_path: Path) -> None:
+    _init_temp_git_repo(tmp_path)
+    harness = coding_harness(tmp_path, provider=ReplayProvider([]), selfdev_manager=SelfDevManager(tmp_path))
+    state = RunState()
+    ctx = ToolContext(state.run_id, 1, "scope", CancellationToken(), state)
+
+    async def call(tool_name: str, **args: object) -> ToolResult:
+        tool = harness.engine.tools.get(tool_name)
+        assert tool is not None
+        result = await tool.execute(args, ctx)
+        assert not result.is_error, result.plain_text()
+        return result
+
+    started = json.loads((await call("worktree", action="start", name="isolation")).plain_text())
+    prefix = started["rel_path"]
+    edited = await call("apply_patch", patch=f"*** Begin Patch\n*** Add File: {prefix}/new.txt\n+scoped\n*** End Patch")
+    assert edited.artifacts[0].path == "new.txt"
+    assert "scoped" in (await call("read", path="new.txt")).plain_text()
+    assert (await call("grep", pattern="scoped", root=prefix)).plain_text() == "new.txt:1:scoped"
+    assert "new.txt" in (await call("exec", command="git status --short", cwd=prefix)).plain_text()
+    assert not (tmp_path / "new.txt").exists()
+    read_tool = harness.engine.tools.get("read")
+    assert read_tool is not None
+    with pytest.raises(SandboxViolationError, match="path escapes workspace"):
+        await read_tool.execute({"path": str(tmp_path / "app.py")}, ctx)
+    await call("worktree", action="deactivate")
+    assert "active_worktree" not in state.pack_data
+    await call("worktree", action="activate", worktree_id=started["worktree_id"])
+    await call("worktree", action="discard", worktree_id=started["worktree_id"])
+    assert "active_worktree" not in state.pack_data
 
 
 async def test_workspace_agents_md_rules_mission_update_and_read_lints(tmp_path: Path) -> None:

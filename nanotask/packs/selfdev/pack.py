@@ -17,6 +17,7 @@ from nanotask.core import (
 from nanotask.packs.selfdev.diagnostics import run_diagnostics
 from nanotask.packs.selfdev.trace import DEFAULT_TRACE_LIMIT, read_run_trace
 from nanotask.packs.selfdev.worktree import SelfDevManager
+from nanotask.platform.target import LocalTarget, active_worktree_target
 
 ReloadCallback = Callable[[str], Awaitable[dict[str, Any]]]
 
@@ -69,8 +70,8 @@ class SelfDevPack:
             description="Run fast static diagnostics (ruff, mypy, tsc) on specified workspace file paths and return exact line-numbered errors.",
             read_only=True,
         )
-        async def read_lints(paths: list[str] | str | None = None) -> str:
-            report = await run_diagnostics(target, _coerce_str_list(paths))
+        async def read_lints(paths: list[str] | str | None = None, ctx: ToolContext | None = None) -> str:
+            report = await run_diagnostics(active_worktree_target(target, ctx), _coerce_str_list(paths))
             return json.dumps(report, ensure_ascii=False, indent=2)
 
         registrar.add_tool(read_lints)
@@ -135,8 +136,8 @@ class SelfDevPack:
 
         registrar.add_tool(inspect_run_trace)
 
-    @staticmethod
     def _register_worktree_tool(
+        self,
         registrar: PackRegistrar,
         manager: SelfDevManager,
         self_dev_enabled: bool,
@@ -147,7 +148,8 @@ class SelfDevPack:
                 "Manage isolated Git worktrees for safe development, testing, and atomic merge. "
                 "Actions: 'start' (name, base_ref), 'list', 'diff' (worktree_id), "
                 "'verify' (worktree_id, verify_cmd, run_canary), 'apply' (worktree_id, commit_message), "
-                "'discard' (worktree_id)."
+                "'discard' (worktree_id), 'activate' (worktree_id), 'deactivate'. "
+                "Start and activate set the default local tool root to the worktree."
             ),
         )
         async def worktree(
@@ -158,11 +160,26 @@ class SelfDevPack:
             verify_cmd: str = "",
             run_canary: bool = True,
             commit_message: str = "",
+            ctx: ToolContext | None = None,
         ) -> str:
             act = action.strip().lower()
-            if act == "start":
-                wt = await manager.start(name or "change", base_ref=base_ref or "HEAD")
-                return json.dumps(wt.snapshot(), ensure_ascii=False, indent=2)
+            state = ctx.state.pack_data if ctx is not None else None
+            if act in {"start", "activate"}:
+                wt = (await manager.start(name or "change", base_ref=base_ref or "HEAD")
+                      if act == "start" else manager.require_worktree(worktree_id))
+                snapshot = wt.snapshot()
+                if state is not None and isinstance(self.target, LocalTarget):
+                    rel_path = wt.path.relative_to(self.target.workspace).as_posix()
+                    scope = self.target.scoped(rel_path)
+                    state["active_worktree"] = {
+                        "worktree_id": wt.worktree_id, "path": scope.workspace, "rel_path": rel_path,
+                    }
+                    snapshot["rel_path"] = rel_path
+                return json.dumps(snapshot, ensure_ascii=False, indent=2)
+            if act == "deactivate":
+                if state is not None:
+                    state.pop("active_worktree", None)
+                return '{"active_worktree": null}'
             if act == "list":
                 return json.dumps(manager.list_worktrees(), ensure_ascii=False, indent=2)
             if act == "diff":
@@ -175,14 +192,14 @@ class SelfDevPack:
                     run_canary=run_canary if self_dev_enabled else False,
                 )
                 return json.dumps(report, ensure_ascii=False, indent=2)
-            if act == "apply":
-                res = await manager.apply(worktree_id, commit_message=commit_message)
-                return json.dumps(res, ensure_ascii=False, indent=2)
-            if act == "discard":
-                res = await manager.discard(worktree_id)
+            if act in {"apply", "discard"}:
+                res = (await manager.apply(worktree_id, commit_message=commit_message)
+                       if act == "apply" else await manager.discard(worktree_id))
+                if state is not None and state.get("active_worktree", {}).get("worktree_id") == worktree_id:
+                    state.pop("active_worktree")
                 return json.dumps(res, ensure_ascii=False, indent=2)
             raise ValueError(
-                f"unsupported worktree action '{action}'; use start|list|diff|verify|apply|discard"
+                f"unsupported worktree action '{action}'; use start|list|diff|verify|apply|discard|activate|deactivate"
             )
 
         registrar.add_tool(worktree)

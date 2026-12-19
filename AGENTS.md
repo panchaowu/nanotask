@@ -29,7 +29,8 @@ cd ui && npm run typecheck && npm test -- --run && npm run build
 ```
 
 ## Safe Self-Iteration & Universal Worktree Workflow
-- **Any Git repository**: use unified `worktree(action="start|list|diff|verify|apply|discard", ...)` to develop and verify changes in isolation (supports `.nanotask/verify.json`, `verify_cmd`, or auto-detected `pytest`/`ruff`/`npm`/`cargo`/`go`).
+- **Any Git repository**: use unified `worktree(action="start|list|diff|verify|apply|discard|activate|deactivate", ...)` to develop and verify changes in isolation. Start/activate set the default local tool root; use worktree-relative paths.
+- **Auditable source edits**: prefer `edit` or multi-file Codex `apply_patch` to generate per-file Diff cards. Do not write one-off scripts that bulk overwrite source files.
 - **Editing NanoTask itself** (turn on **Settings → Policy → Enable NanoTask Self-Dev Tools**):
   1. Create an isolated worktree via `worktree(action="start", name=...)` so the running server is never broken in-place.
   2. Implement changes inside the returned worktree path and run `read_lints(paths=[...])` after edits.
