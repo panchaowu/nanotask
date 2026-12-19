@@ -27,7 +27,7 @@ from nanotask.providers.transport import HTTPTransport
 
 def infer_api_surface(model: str) -> Literal["responses", "chat"]:
     name = model.strip().lower().rsplit("/", 1)[-1]
-    return "responses" if re.match(r"(?:gpt|o[134]|codex)(?:[-_.]|$)", name) else "chat"
+    return "responses" if re.search(r"(?:^|[-_.:])(?:gpt|o[134]|codex)(?:[-_.]|$)", name) else "chat"
 
 
 class OpenAIProvider:

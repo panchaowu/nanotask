@@ -32,11 +32,12 @@ async def test_quick_settings_preserve_auth_and_skip_cached_probe(tmp_path: Path
         assert provider.configured_key == "test-fixture-token"
         assert settings.available_models == ["fast", "deep"]
         probe.assert_not_awaited()
-        for model in ("deepseek-v3", "glm-5", "kimi-k2", "qwen3", "MiniMax-M2", "grok-4", "hy-2",
-                      "hunyuan", "MiMo-v2", "step-3", "claude-sonnet", "gemini-3"):
+        for model in ("deepseek-v3", "zhuzhu-deepseek-v4.1-flash", "zhuzhu-glm-5.4", "zhuzhu-kimi-k3.1-pro",
+                      "zhuzhu-qwen4-max", "zhuzhu-minimax-m4", "zhuzhu-grok-4.7", "zhuzhu-hy4flash",
+                      "hunyuan", "zhuzhu-mimo-v2.6-pro", "zhuzhu-step-5", "claude-sonnet", "gemini-3"):
             await hub.handle_command(cmd("cmd.settings.update", model=model))
             assert provider.api_surface == settings.api_surface == "chat"
-        for model in ("openai/GPT-5", "o1", "o3-mini", "o4-mini", "codex-mini-latest"):
+        for model in ("openai/GPT-5", "zhuzhu-gpt-6.2-sol", "zhuzhu-gpt-6.1-terra", "o1", "o3-mini", "zhuzhu-o4-mini", "codex-mini-latest"):
             await hub.handle_command(cmd("cmd.settings.update", model=model))
             assert provider.api_surface == settings.api_surface == "responses"
         await hub.handle_command(cmd("cmd.settings.update", model="gpt-4.1", api_surface="chat"))

@@ -11,7 +11,7 @@ from nanotask.providers.base import (
     encode_image_part,
 )
 from nanotask.providers.model_limits import ModelLimits, lookup_model_limits
-from nanotask.providers.openai import OpenAIProvider
+from nanotask.providers.openai import OpenAIProvider, infer_api_surface
 from nanotask.providers.transport import HTTPTransport, SSEMessage
 
 __all__ = [
@@ -27,5 +27,6 @@ __all__ = [
     "ProviderTransportError",
     "SSEMessage",
     "encode_image_part",
+    "infer_api_surface",
     "lookup_model_limits",
 ]

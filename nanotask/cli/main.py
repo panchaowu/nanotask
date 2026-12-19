@@ -17,7 +17,7 @@ from nanotask.app import HostRegistry, coding_harness, load_config, minimal_harn
 from nanotask.cli.supervisor_proc import RELOAD_EXIT_CODE, run_supervised_ui
 from nanotask.core import EventKind, RunEvent
 from nanotask.platform import DirectoryLock, create_secret_store, resolve_app_paths
-from nanotask.providers import AnthropicProvider, OpenAIProvider
+from nanotask.providers import AnthropicProvider, OpenAIProvider, infer_api_surface
 from nanotask.server import (
     ControlPlaneHub,
     UIProjection,
@@ -52,6 +52,8 @@ def _build_provider_from_config(
         cfg.provider.model = model
     if api_surface in {"responses", "chat"}:
         cfg.provider.api_surface = cast(Literal["responses", "chat"], api_surface)
+    elif model:
+        cfg.provider.api_surface = infer_api_surface(model)
     if reasoning in {"off", "minimal", "low", "medium", "high", "xhigh"}:
         cfg.provider.reasoning_effort = cast(
             Literal["off", "minimal", "low", "medium", "high", "xhigh"], reasoning
