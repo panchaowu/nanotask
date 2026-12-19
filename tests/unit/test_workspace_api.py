@@ -175,3 +175,12 @@ async def test_workspace_search_upload_and_attachment_auto_injection(tmp_path: P
         user_entry = hub.projection.snapshot.runs[run_id].timeline[0]
         assert user_entry.text == "Explain these"
         assert [a.kind for a in user_entry.attachments] == ["range", "image", "pasted"]
+
+        # 4. Reading a cleaned-up self-dev worktree path falls back seamlessly to the merged main workspace file
+        wt_resp = await client.get(
+            "/api/workspace/file?path=.nanotask/worktrees/rich-tool-cards-be41a5/src/algo.py"
+        )
+        assert wt_resp.status == 200
+        wt_data = await wt_resp.json()
+        assert wt_data["path"] == "src/algo.py"
+        assert "SECRET_CONST = 42" in wt_data["content"]

@@ -179,6 +179,42 @@ def _make_tree_handler(hub: ControlPlaneHub) -> Any:
     return tree_handler
 
 
+_WORKTREE_PATH_RE = re.compile(r"^(?:.*/)?\.nanotask/worktrees/[^/]+/(.+)$")
+
+
+def _strip_worktree_prefix(path: str) -> str | None:
+    """Map a cleaned-up `.nanotask/worktrees/<id>/<rel>` path back to `<rel>` in the main workspace."""
+    norm = path.replace("\\", "/")
+    m = _WORKTREE_PATH_RE.match(norm)
+    return m.group(1) if m else None
+
+
+async def _resolve_existing_file(
+    target: ExecutionTarget, path: str
+) -> tuple[str, Any]:
+    """Return (resolved_path, FileStat), falling back to main workspace if a temp self-dev worktree was removed."""
+    first_err: Exception | None = None
+    try:
+        st = await target.stat(path)
+        if st.exists and st.is_file:
+            return path, st
+    except (SandboxViolationError, FileNotFoundError, OSError) as exc:
+        st = None
+        first_err = exc
+
+    fallback = _strip_worktree_prefix(path)
+    if fallback:
+        fb_st = await target.stat(fallback)
+        if fb_st.exists and fb_st.is_file:
+            return fallback, fb_st
+
+    if first_err is not None:
+        raise first_err
+    if st is not None:
+        return path, st
+    raise FileNotFoundError(f"file not found: {path}")
+
+
 def _make_read_file_handler(hub: ControlPlaneHub) -> Any:
     async def read_file(request: web.Request) -> web.Response:
         host_id = request.query.get("host_id", "").strip() or hub.projection.snapshot.active_host_id or "local"
@@ -187,14 +223,14 @@ def _make_read_file_handler(hub: ControlPlaneHub) -> Any:
             return web.json_response({"error": "path is required"}, status=400)
         try:
             target = _get_target(hub, host_id)
-            st = await target.stat(path)
+            resolved_path, st = await _resolve_existing_file(target, path)
             if not st.exists or not st.is_file:
                 return web.json_response({"error": f"file not found: {path}"}, status=404)
-            raw = await target.read_bytes(path, max_bytes=_MAX_FILE_BYTES + 1)
+            raw = await target.read_bytes(resolved_path, max_bytes=_MAX_FILE_BYTES + 1)
         except SandboxViolationError as exc:
             return web.json_response({"error": str(exc)}, status=403)
         except (KeyError, FileNotFoundError, OSError) as exc:
-            return web.json_response({"error": str(exc)}, status=400)
+            return web.json_response({"error": str(exc)}, status=404)
 
         truncated = len(raw) > _MAX_FILE_BYTES
         data = raw[:_MAX_FILE_BYTES]
@@ -202,11 +238,11 @@ def _make_read_file_handler(hub: ControlPlaneHub) -> Any:
         content = "" if is_binary else data.decode("utf-8", errors="replace").replace("\r\n", "\n")
         return web.json_response({
             "host_id": host_id,
-            "path": path.replace("\\", "/"),
+            "path": resolved_path.replace("\\", "/"),
             "size": st.size,
             "truncated": truncated,
             "is_binary": is_binary,
-            "language": _infer_language(path),
+            "language": _infer_language(resolved_path),
             "content": content,
         })
 
@@ -225,12 +261,18 @@ def _make_write_file_handler(hub: ControlPlaneHub) -> Any:
             return web.json_response({"error": "path and string content are required"}, status=400)
         try:
             target = _get_target(hub, host_id)
-            await target.write_bytes(path, content.encode("utf-8"))
+            write_path = path
+            fallback = _strip_worktree_prefix(path)
+            if fallback:
+                cur_st = await target.stat(path)
+                if not cur_st.exists:
+                    write_path = fallback
+            await target.write_bytes(write_path, content.encode("utf-8"))
         except SandboxViolationError as exc:
             return web.json_response({"error": str(exc)}, status=403)
         except (KeyError, OSError) as exc:
             return web.json_response({"error": str(exc)}, status=400)
-        return web.json_response({"ok": True, "path": path, "bytes": len(content.encode("utf-8"))})
+        return web.json_response({"ok": True, "path": write_path, "bytes": len(content.encode("utf-8"))})
 
     return write_file
 
