@@ -181,7 +181,7 @@ def ui(
         typer.echo(f"Provider: {provider.model} ({getattr(provider, 'api_surface', 'anthropic')})")
 
         async def _serve_until_stop() -> None:
-            runner = web.AppRunner(web_app)
+            runner = web.AppRunner(web_app, shutdown_timeout=2.0)
             await runner.setup()
             site = web.TCPSite(runner, host=host, port=port)
             await site.start()
