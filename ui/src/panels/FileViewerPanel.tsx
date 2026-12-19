@@ -10,6 +10,18 @@ import {
   X,
 } from "lucide-react";
 import { ensureLanguageLoaded, highlightCodeSync } from "../theme/highlighter";
+import { MarkdownView } from "./MarkdownView";
+
+type ViewMode = "source" | "preview";
+const MARKDOWN_MODE_KEY = "nanotask.markdownFileMode";
+
+function readMarkdownMode(): ViewMode {
+  try {
+    return window.localStorage.getItem(MARKDOWN_MODE_KEY) === "preview" ? "preview" : "source";
+  } catch {
+    return "source";
+  }
+}
 
 interface FilePayload {
   path: string;
@@ -68,6 +80,21 @@ export function FileViewerPanel({
   const [selStart, setSelStart] = useState<number | null>(null);
   const [selEnd, setSelEnd] = useState<number | null>(null);
   const [langTick, setLangTick] = useState(0);
+  const [mode, setMode] = useState<ViewMode>(readMarkdownMode);
+  const isMarkdown = Boolean(!loading && file && !file.is_binary && /\.(md|markdown)$/i.test(filePath));
+  const preview = isMarkdown && mode === "preview";
+
+  const switchMode = (next: ViewMode) => {
+    if (next === mode) return;
+    setMode(next);
+    setSelStart(null);
+    setSelEnd(null);
+    try {
+      window.localStorage.setItem(MARKDOWN_MODE_KEY, next);
+    } catch {
+      // The current panel still switches when browser storage is unavailable.
+    }
+  };
 
   const loadFile = useCallback(async () => {
     if (!filePath) {
@@ -104,7 +131,7 @@ export function FileViewerPanel({
   }, [loadFile]);
 
   useEffect(() => {
-    if (!file?.language) return;
+    if (!file?.language || preview) return;
     let cancelled = false;
     void ensureLanguageLoaded(file.language).then((loaded) => {
       if (loaded && !cancelled) setLangTick((n) => n + 1);
@@ -112,16 +139,16 @@ export function FileViewerPanel({
     return () => {
       cancelled = true;
     };
-  }, [file?.language]);
+  }, [file?.language, preview]);
 
   const highlightedLines = useMemo(() => {
     void langTick;
-    if (!file || file.is_binary) return null;
+    if (!file || file.is_binary || preview) return null;
     const html = file.language ? highlightCodeSync(file.content, file.language) : null;
     if (!html) return null;
     const matches = html.match(/<span class="line">[\s\S]*?<\/span>(?=\n|<\/code>)/g);
     return matches;
-  }, [file, langTick]);
+  }, [file, langTick, preview]);
 
   const rawLines = useMemo(() => (file ? file.content.split("\n") : []), [file]);
 
@@ -164,8 +191,8 @@ export function FileViewerPanel({
     }
   };
 
-  const rangeMin = selStart !== null && selEnd !== null ? Math.min(selStart, selEnd) : null;
-  const rangeMax = selStart !== null && selEnd !== null ? Math.max(selStart, selEnd) : null;
+  const rangeMin = !preview && selStart !== null && selEnd !== null ? Math.min(selStart, selEnd) : null;
+  const rangeMax = !preview && selStart !== null && selEnd !== null ? Math.max(selStart, selEnd) : null;
 
   const quoteSelection = useCallback(() => {
     if (!file) return;
@@ -195,7 +222,7 @@ export function FileViewerPanel({
 
   // Ctrl+L / Cmd+L shortcut attaches current selection or file directly to chat
   useEffect(() => {
-    if (!file || editing) return;
+    if (!file || file.is_binary || loading || (editing && !preview)) return;
     const onKey = (ev: KeyboardEvent) => {
       if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === "l") {
         ev.preventDefault();
@@ -204,7 +231,7 @@ export function FileViewerPanel({
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [file, editing, quoteSelection]);
+  }, [file, editing, loading, preview, quoteSelection]);
 
   const handleCodeMouseUp = () => {
     const sel = window.getSelection();
@@ -251,19 +278,36 @@ export function FileViewerPanel({
           {saveToast && <span className="font-medium text-ok">{saveToast}</span>}
         </div>
 
-        <div className="flex items-center gap-1.5">
-          {!editing && file && !file.is_binary && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          {isMarkdown && (
+            <div role="group" aria-label="Markdown view" className="inline-flex rounded-lg border border-line p-0.5">
+              {(["source", "preview"] as const).map((option) => (
+                <button
+                  key={option}
+                  type="button"
+                  aria-pressed={mode === option}
+                  onClick={() => switchMode(option)}
+                  className={`rounded-md px-2 py-1 font-medium ${mode === option ? "bg-accent-soft text-accent" : "text-ink-secondary hover:bg-surface-hover"}`}
+                >
+                  {option === "source" ? "Source" : "Preview"}
+                </button>
+              ))}
+            </div>
+          )}
+          {!loading && (!editing || preview) && file && !file.is_binary && (
+            <button
+              type="button"
+              onClick={quoteSelection}
+              className="inline-flex items-center gap-1 rounded-lg bg-accent-soft px-2.5 py-1.5 font-medium text-accent hover:opacity-90"
+            >
+              <MessageSquareQuote className="h-3.5 w-3.5" />
+              {rangeMin !== null
+                ? `Ask AI (@L${rangeMin}${rangeMax && rangeMax !== rangeMin ? `-L${rangeMax}` : ""})`
+                : "Quote to AI"}
+            </button>
+          )}
+          {!loading && !editing && file && !file.is_binary && (
             <>
-              <button
-                type="button"
-                onClick={quoteSelection}
-                className="inline-flex items-center gap-1 rounded-lg bg-accent-soft px-2.5 py-1.5 font-medium text-accent hover:opacity-90"
-              >
-                <MessageSquareQuote className="h-3.5 w-3.5" />
-                {rangeMin !== null
-                  ? `Ask AI (@L${rangeMin}${rangeMax && rangeMax !== rangeMin ? `-L${rangeMax}` : ""})`
-                  : "Quote to AI"}
-              </button>
               <button
                 type="button"
                 onClick={onOpenChanges}
@@ -288,6 +332,7 @@ export function FileViewerPanel({
                   onClick={() => {
                     setDraft(file.content);
                     setEditing(true);
+                    setMode("source");
                   }}
                   className="inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 font-medium text-ink hover:bg-surface-hover"
                 >
@@ -305,7 +350,7 @@ export function FileViewerPanel({
                 onClick={() => void saveEdit()}
                 className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 font-semibold text-accent-ink hover:bg-accent-hover disabled:opacity-50"
               >
-                <Save className="h-3.5 w-3.5" /> {saving ? "Saving..." : "Save (Ctrl+S)"}
+                <Save className="h-3.5 w-3.5" /> {saving ? "Saving..." : preview ? "Save" : "Save (Ctrl+S)"}
               </button>
               <button
                 type="button"
@@ -336,9 +381,22 @@ export function FileViewerPanel({
         </div>
       )}
 
-      {!loading && file && !file.is_binary && editing && (
+      {!loading && file && !file.is_binary && file.truncated && (
+        <div className="shrink-0 border-b border-warn/35 bg-warn/10 px-4 py-1.5 text-xs text-warn">
+          Only part of this file was loaded (read-only).
+        </div>
+      )}
+
+      {preview && file && (
+        <div className="min-h-0 flex-1 overflow-auto px-5 py-4">
+          <MarkdownView content={editing ? draft : file.content} filePreview />
+        </div>
+      )}
+
+      {!loading && file && !file.is_binary && editing && !preview && (
         <div className="min-h-0 flex-1 p-3">
           <textarea
+            aria-label="File contents"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
@@ -353,7 +411,7 @@ export function FileViewerPanel({
         </div>
       )}
 
-      {!loading && file && !file.is_binary && !editing && (
+      {!loading && file && !file.is_binary && !editing && !preview && (
         <div
           onMouseUp={handleCodeMouseUp}
           className="relative min-h-0 flex-1 overflow-auto bg-codebg"
@@ -369,11 +427,6 @@ export function FileViewerPanel({
                 Add to Chat (@L{rangeMin}
                 {rangeMax !== rangeMin ? `-L${rangeMax}` : ""} · Ctrl+L)
               </button>
-            </div>
-          )}
-          {file.truncated && (
-            <div className="border-b border-warn/35 bg-warn/10 px-4 py-1.5 text-xs text-warn">
-              File exceeds 512KB; showing initial preview (read-only).
             </div>
           )}
           <div className="nt-code py-2">

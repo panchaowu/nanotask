@@ -6,6 +6,7 @@ import { ensureLanguageLoaded, highlightCodeSync, normalizeLang } from "../theme
 
 interface Props {
   content: string;
+  filePreview?: boolean;
 }
 
 function CodeBlock({ children, className }: { children: React.ReactNode; className?: string }) {
@@ -88,12 +89,14 @@ function CodeBlock({ children, className }: { children: React.ReactNode; classNa
   );
 }
 
-export function MarkdownView({ content }: Props) {
+export function MarkdownView({ content, filePreview = false }: Props) {
   return (
     <div className="nt-prose space-y-2.5 text-ink">
       <Markdown
         remarkPlugins={[remarkGfm]}
+        skipHtml={filePreview}
         components={{
+          ...(filePreview ? { img: ({ alt }) => <span>{alt}</span> } : {}),
           p: ({ children }) => <p className="leading-relaxed">{children}</p>,
           ul: ({ children }) => <ul className="list-disc space-y-1.5 pl-6">{children}</ul>,
           ol: ({ children }) => <ol className="list-decimal space-y-1.5 pl-6">{children}</ol>,
@@ -129,7 +132,9 @@ export function MarkdownView({ content }: Props) {
               </code>
             );
           },
-          a: ({ href, children }) => (
+          a: ({ href, children }) => filePreview && !/^https?:\/\//i.test(href ?? "") ? (
+            <span>{children}</span>
+          ) : (
             <a
               href={href}
               target="_blank"
