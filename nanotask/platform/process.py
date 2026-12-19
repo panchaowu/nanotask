@@ -170,6 +170,25 @@ class ManagedProcess:
                 await asyncio.wait_for(self.process.wait(), timeout=2.0)
 
 
+def local_shell_info() -> dict[str, str]:
+    """Return local OS, default shell dialect for string commands, and active Python executable."""
+    return {
+        "os": sys.platform,
+        "shell": "cmd.exe" if os.name == "nt" else "/bin/sh",
+        "python": sys.executable,
+    }
+
+
+def _env_with_venv_first(env: Mapping[str, str] | None) -> dict[str, str]:
+    merged = {**os.environ, **(env or {})}
+    py_bin_dir = str(Path(sys.executable).resolve().parent)
+    cur_path = merged.get("PATH", "")
+    first = cur_path.split(os.pathsep, 1)[0] if cur_path else ""
+    if os.path.normcase(first) != os.path.normcase(py_bin_dir):
+        merged["PATH"] = f"{py_bin_dir}{os.pathsep}{cur_path}" if cur_path else py_bin_dir
+    return merged
+
+
 async def spawn_managed_process(
     command: str | Sequence[str],
     *,
@@ -179,7 +198,7 @@ async def spawn_managed_process(
     stderr: Any = asyncio.subprocess.PIPE,
     stdin: Any = asyncio.subprocess.DEVNULL,
 ) -> ManagedProcess:
-    merged_env = {**os.environ, **env} if env else None
+    merged_env = _env_with_venv_first(env)
     win_pg = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
     if isinstance(command, str):
         proc = await asyncio.create_subprocess_shell(

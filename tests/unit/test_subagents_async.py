@@ -194,3 +194,74 @@ async def test_async_subagent_inherits_ssh_and_streams_to_hub_projection(tmp_pat
     listed = shared_registry.list_for_thread("th_1")
     assert len(listed) == 1
     assert json.loads(json.dumps(listed[0].snapshot()))["status"] == "completed"
+
+
+async def test_audit_fixes_isolated_cache_key_bounded_child_turns_scope_validation_and_shell_info(
+    tmp_path: Path,
+) -> None:
+    import pytest
+
+    from nanotask.core import RunBudget
+    from nanotask.packs.subagents.roles import WriteScopeRegistry
+
+    # 1. WriteScopeRegistry rejects prose descriptions and normalizes paths
+    reg = WriteScopeRegistry()
+    with pytest.raises(RuntimeError, match="Invalid write scope"):
+        reg.acquire("root1", "c1", "Only .nanotask/worktrees/foo; app runtime and core only")
+    reg.acquire("root1", "c1", "./ui/src/")
+    with pytest.raises(RuntimeError, match="overlaps"):
+        reg.acquire("root1", "c2", "ui/src/panels")
+
+    # 2. Block 0 includes Local Execution Environment (shell dialect + active Python)
+    seen_cache_keys: list[tuple[bool, str | None]] = []
+
+    class _CacheKeyProbe(ReplayProvider):
+        def __init__(self) -> None:
+            super().__init__([])
+            self.root_done = False
+            self.child_turn = 0
+
+        async def complete(self, system_prompt: str, messages: Any, tools: Any, **kwargs: Any) -> ProviderResponse:
+            is_child = "spawn_subagent" not in [t.name for t in tools]
+            seen_cache_keys.append((is_child, kwargs.get("cache_key")))
+            if is_child:
+                self.child_turn += 1
+                # Vary arguments so AntiThrashHook doesn't stop at 4 repeats, testing the 20-turn cap directly!
+                return ProviderResponse(
+                    text="",
+                    tool_calls=[ToolCall(id=f"loop_{self.child_turn}", name="glob", arguments={"pattern": f"*.py{self.child_turn}"})],
+                )
+            if not self.root_done:
+                self.root_done = True
+                return ProviderResponse(
+                    text="",
+                    tool_calls=[
+                        ToolCall(
+                            id="sp1",
+                            name="spawn_subagent",
+                            arguments={"prompt": "loop forever", "role": "explore", "scope": "."},
+                        )
+                    ],
+                )
+            return ProviderResponse(text="done")
+
+    probe = _CacheKeyProbe()
+    harness = coding_harness(
+        tmp_path,
+        provider=probe,
+        budget=RunBudget(max_turns=0),  # Unlimited root run!
+    )
+    assert "[Local Execution Environment]" in harness.system_prompt
+
+    res = await harness.run("test child cap", run_id="r_root", thread_id="th_shared")
+    assert res.status.value == "completed"
+
+    root_keys = {k for is_child, k in seen_cache_keys if not is_child}
+    child_keys = {k for is_child, k in seen_cache_keys if is_child}
+    assert root_keys == {"th_shared"}
+    assert len(child_keys) == 1
+    child_key = next(iter(child_keys))
+    assert child_key is not None and child_key.startswith("th_shared:sub_")
+    # Child must have stopped at 20 turns (NOT 0/unlimited!)
+    child_turn_calls = sum(1 for is_child, _ in seen_cache_keys if is_child)
+    assert child_turn_calls == 20

@@ -11,6 +11,7 @@ from nanotask.platform.paths import (
 from nanotask.platform.process import (
     ManagedProcess,
     format_command,
+    local_shell_info,
     run_command,
     spawn_managed_process,
 )
@@ -85,6 +86,7 @@ __all__ = [
     "format_command",
     "list_filesystem_roots",
     "list_quick_dirs",
+    "local_shell_info",
     "parse_ssh_config",
     "pick_free_loopback_port",
     "resolve_app_paths",

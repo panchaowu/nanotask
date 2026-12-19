@@ -38,9 +38,28 @@ DEFAULT_ROLES: dict[str, SubagentRole] = {
 }
 
 
+def normalize_write_scope(scope: str) -> str:
+    """Validate and normalize a subagent write scope to a clean relative path (rejecting prose)."""
+    cleaned = scope.strip().replace("\\", "/")
+    if not cleaned:
+        return "."
+    if any(ch in cleaned for ch in (";", ",", "\n", "\r", "\x00")) or len(cleaned.split()) > 2:
+        raise RuntimeError(
+            f"Invalid write scope '{scope}': pass a single relative directory or file path "
+            "(e.g. 'ui/src' or 'nanotask/server'), not a prose description."
+        )
+    while cleaned.startswith("./"):
+        cleaned = cleaned[2:]
+    cleaned = cleaned.strip("/") or "."
+    parts = PurePosixPath(cleaned).parts
+    if ".." in parts:
+        raise RuntimeError(f"Invalid write scope '{scope}': '..' traversal is not allowed.")
+    return str(PurePosixPath(cleaned))
+
+
 def scopes_overlap(scope_a: str, scope_b: str) -> bool:
-    a = PurePosixPath(scope_a.strip("/") or ".")
-    b = PurePosixPath(scope_b.strip("/") or ".")
+    a = PurePosixPath(normalize_write_scope(scope_a))
+    b = PurePosixPath(normalize_write_scope(scope_b))
     if str(a) == "." or str(b) == ".":
         return True
     return a == b or a in b.parents or b in a.parents
@@ -53,13 +72,14 @@ class WriteScopeRegistry:
         self._held: dict[str, dict[str, str]] = {}
 
     def acquire(self, root_run_id: str, child_run_id: str, scope: str) -> None:
+        norm = normalize_write_scope(scope)
         active = self._held.setdefault(root_run_id, {})
         for other_id, other_scope in active.items():
-            if scopes_overlap(scope, other_scope):
+            if scopes_overlap(norm, other_scope):
                 raise RuntimeError(
-                    f"write scope '{scope}' overlaps active worker {other_id} holding '{other_scope}'"
+                    f"write scope '{norm}' overlaps active worker {other_id} holding '{other_scope}'"
                 )
-        active[child_run_id] = scope
+        active[child_run_id] = norm
 
     def release(self, root_run_id: str, child_run_id: str) -> None:
         active = self._held.get(root_run_id)

@@ -221,12 +221,17 @@ class RunEngine:
             if chunk:
                 await self._emit(state, EventKind.MODEL_DELTA, {"turn": state.turn, "text": chunk})
 
+        cache_key = (
+            f"{state.thread_id}:{state.run_id}"
+            if state.parent_run_id
+            else state.thread_id
+        )
         response = await self.provider.complete(
             prompt_ctx.system_prompt,
             prompt_ctx.messages,
             prompt_ctx.tool_specs,
             ephemeral_tail=prompt_ctx.ephemeral_tail,
-            cache_key=state.thread_id,
+            cache_key=cache_key,
             on_delta=on_delta,
             cancel=cancel,
         )

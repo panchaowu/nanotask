@@ -31,7 +31,7 @@ from nanotask.packs import (
     SubagentPack,
     SubagentRegistry,
 )
-from nanotask.platform import LocalTarget, resolve_app_paths
+from nanotask.platform import LocalTarget, local_shell_info, resolve_app_paths
 from nanotask.storage import InMemoryStore
 
 
@@ -102,6 +102,13 @@ def _build_coding_system_prompt(
             f"Configured devices:\n{chr(10).join(host_lines)}"
         )
     if isinstance(exec_target, LocalTarget):
+        sh_info = local_shell_info()
+        sys_parts.append(
+            f"[Local Execution Environment]\n"
+            f"OS: {sh_info['os']} | `exec` shell: {sh_info['shell']} "
+            f"(use {sh_info['shell']} syntax, NOT PowerShell cmdlets when shell is cmd.exe) | "
+            f"Active Python: {sh_info['python']}"
+        )
         for rule_label, rule_body in discover_workspace_rules(exec_target.workspace):
             sys_parts.append(f"[Workspace Rule: {rule_label}]\n{rule_body}")
     if custom_system_prompt.strip():
@@ -146,8 +153,10 @@ def _make_subagent_pack(
     on_child_started: Callable[[RunHandle, ChildRunRequest, str, str], None] | None,
 ) -> SubagentPack:
     async def _spawn_child(req: ChildRunRequest) -> RunResult:
+        parent_cap = budget.max_turns if budget is not None else 0
+        child_max_turns = parent_cap if 0 < parent_cap < 20 else 20
         child_budget = RunBudget(
-            max_turns=min(20, budget.max_turns if budget else 20),
+            max_turns=child_max_turns,
             context_window_tokens=context_window,
         )
         child_host_id = exec_target.name
