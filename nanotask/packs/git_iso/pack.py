@@ -1,4 +1,4 @@
-"""GitIsoPack: lightweight git checkpoint/rollback replacing legacy blob store + optional non-git backup."""
+"""Read-only Git inspection and opt-in single-file pre-write backups."""
 
 from __future__ import annotations
 
@@ -17,11 +17,11 @@ from nanotask.core import (
     tool,
 )
 
-_WRITE_TOOL_NAMES = frozenset({"write", "edit", "apply_patch", "delete", "move"})
+_WRITE_TOOL_NAMES = frozenset({"write", "edit", "delete", "move"})
 
 
 class PreWriteBackupHook(BaseHook):
-    """Lightweight fallback for non-git workspaces: saves a copy of target file before mutating tools."""
+    """Save copies before single-file writes, edits, deletes, and moves."""
 
     name = "pre_write_backup"
     priority = 35
@@ -52,14 +52,8 @@ class GitIsoPack:
     version = "2.0.0"
     dependencies: tuple[str, ...] = ()
 
-    def __init__(
-        self,
-        target: ExecutionTarget,
-        *,
-        non_git_backup_dir: str | Path | None = None,
-    ) -> None:
+    def __init__(self, target: ExecutionTarget) -> None:
         self.target = target
-        self.non_git_backup_dir = non_git_backup_dir
 
     def register(self, registrar: PackRegistrar) -> None:
         target = self.target
@@ -84,6 +78,3 @@ class GitIsoPack:
 
         registrar.add_tool(git_status)
         registrar.add_tool(git_diff)
-
-        if self.non_git_backup_dir is not None:
-            registrar.add_hook(PreWriteBackupHook(target, self.non_git_backup_dir))

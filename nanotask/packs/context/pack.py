@@ -85,15 +85,12 @@ class ContextPack:
         tail_turns: int = 3,
         extra_slots: Sequence[str] = (),
         allow_self_manage: bool = True,
-        legacy_tools: bool = False,
         compaction_provider: Provider | None = None,
     ) -> None:
         self.artifacts_dir = Path(artifacts_dir) if artifacts_dir is not None else None
         self.offload_threshold_chars = offload_threshold_chars
         self.extra_slots = tuple(extra_slots)
-        self.tail_turns = tail_turns
         self.allow_self_manage = allow_self_manage
-        self.legacy_tools = legacy_tools
         self.assembler = CacheFirstContextAssembler(
             context_window_tokens=context_window_tokens,
             soft_clear_ratio=soft_clear_ratio,
@@ -126,7 +123,6 @@ class ContextPack:
             return
 
         extra_slots = self.extra_slots
-        tail_turns = self.tail_turns
         artifacts_dir = self.artifacts_dir
 
         @tool(
@@ -191,7 +187,7 @@ class ContextPack:
                 folded = after != before
                 if folded:
                     ctx.state.messages = after
-                    _emit_compaction(ctx, source="mission_update")
+                    _emit_compaction(ctx)
                     folded_info = f"Folded phase context {len(before)} -> {len(after)} messages."
 
             return ToolResult.ok(
@@ -219,48 +215,11 @@ class ContextPack:
             hits = search_archived_messages(artifacts_dir, ctx.run_id, query)
             return json.dumps({"query": query, "hits": hits}, ensure_ascii=False, indent=2)
 
-        @tool(name="pin_fact", description="Pin a verified critical fact so it is never lost across context handoffs.")
-        async def pin_fact(fact: str, ctx: ToolContext) -> str:
-            cleaned = fact.strip()
-            if cleaned and cleaned not in ctx.state.pinned_facts:
-                ctx.state.pinned_facts.append(cleaned)
-                ctx.emit_artifact(
-                    Artifact(id=new_id("pin"), kind="context.pinned", title="Pinned Fact", data={"fact": cleaned})
-                )
-            return f"Pinned fact ({len(ctx.state.pinned_facts)} total)."
-
-        @tool(
-            name="context_checkpoint",
-            description="Proactively fold earlier exploratory history into a structured anti-amnesia checkpoint.",
-        )
-        async def context_checkpoint(summary: str, ctx: ToolContext) -> str:
-            before = ctx.state.messages
-            ledger = MissionLedger.from_dict(ctx.state.pack_data.get("mission"))
-            after = build_structured_handoff(
-                before,
-                pinned_facts=ctx.state.pinned_facts,
-                extra_slots=extra_slots,
-                custom_summary=summary,
-                tail_turns=tail_turns,
-                mission=ledger,
-                artifacts_dir=artifacts_dir,
-                run_id=ctx.run_id,
-                current_turn=ctx.turn,
-            )
-            if after == before:
-                return "No context folded."
-            ctx.state.messages = after
-            _emit_compaction(ctx, source="context_checkpoint")
-            return f"Folded context from {len(before)} to {len(after)} messages."
-
         registrar.add_tool(mission_update)
         registrar.add_tool(search_run_archive)
-        if self.legacy_tools:
-            registrar.add_tool(pin_fact)
-            registrar.add_tool(context_checkpoint)
 
 
-def _emit_compaction(ctx: ToolContext, *, source: str) -> None:
+def _emit_compaction(ctx: ToolContext) -> None:
     ctx.emit_artifact(
-        Artifact(id=new_id("compact"), kind="context.compacted", title="Context Compacted", data={"source": source})
+        Artifact(id=new_id("compact"), kind="context.compacted", title="Context Compacted", data={"source": "mission_update"})
     )

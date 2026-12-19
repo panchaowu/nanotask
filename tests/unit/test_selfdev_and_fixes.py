@@ -97,7 +97,7 @@ async def test_workspace_agents_md_rules_mission_update_and_read_lints(tmp_path:
                 ToolCall(id="c2", name="read_lints", arguments={"paths": ["bad.py"]}),
             ],
         ),
-        ProviderResponse(text="Checked lints and updated checklist."),
+        ProviderResponse(text="Checked lints."),
     ])
 
     db = tmp_path / "nanotask.db"
@@ -118,8 +118,6 @@ async def test_workspace_agents_md_rules_mission_update_and_read_lints(tmp_path:
     assert res.status.value == "completed"
 
     run_view = hub.projection.snapshot.runs["run_t1"]
-    assert not run_view.todos
-    assert "todo_write" not in harness.engine.tools.names()
     lint_tc = next(tc for tc in run_view.tool_calls if tc.name == "read_lints")
     lint_report = json.loads(lint_tc.output)
     assert lint_report["ok"] is False
@@ -218,7 +216,7 @@ async def test_conditional_tool_mounting_and_opt_in_selfdev_toggle(tmp_path: Pat
     assert "worktree" not in tools1
     assert "selfdev_reload" not in tools1
     assert "host_list" not in tools1
-    assert not {"git_status", "git_diff", "inspect_run_trace", "todo_write"} & tools1
+    assert not {"git_status", "git_diff", "inspect_run_trace"} & tools1
 
     # 2. Git workspace with default self_dev_enabled=False -> gets unified `worktree`, NOT `selfdev_reload`
     db2 = tmp_path / "db2.sqlite"
@@ -231,7 +229,6 @@ async def test_conditional_tool_mounting_and_opt_in_selfdev_toggle(tmp_path: Pat
     tools2 = set(hub2._harness_for_host("local").engine.tools.names())
     assert {"worktree", "git_status", "git_diff"} <= tools2
     assert "selfdev_reload" not in tools2
-    assert "selfdev_start" not in tools2
 
     # 3. Turning ON self_dev_enabled via cmd.policy.update mounts `selfdev_reload`
     await hub2.handle_command({

@@ -1,4 +1,4 @@
-"""SelfDevPack: universal everyday dev tools (read_lints, todo_write), unified Git worktree action tool, and opt-in NanoTask self-reload."""
+"""SelfDevPack: workspace diagnostics, Git worktrees, and opt-in NanoTask tracing and reload."""
 
 from __future__ import annotations
 
@@ -7,13 +7,11 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from nanotask.core import (
-    Artifact,
     ExecutionTarget,
     PackRegistrar,
     Store,
     ToolContext,
     ToolResult,
-    new_id,
     tool,
 )
 from nanotask.packs.selfdev.diagnostics import run_diagnostics
@@ -39,45 +37,8 @@ def _coerce_str_list(raw: list[str] | str | None) -> list[str]:
     return [stripped]
 
 
-def _coerce_todo_items(raw: list[dict[str, Any]] | str) -> list[dict[str, str]]:
-    items: list[Any] = []
-    if isinstance(raw, list):
-        items = raw
-    elif isinstance(raw, str) and raw.strip():
-        stripped = raw.strip()
-        if stripped.startswith("["):
-            try:
-                loaded = json.loads(stripped)
-                if isinstance(loaded, list):
-                    items = loaded
-            except ValueError:
-                pass
-        if not items:
-            items = [
-                {"id": f"t{i}", "content": ln.lstrip("0123456789.-* )").strip(), "status": "pending"}
-                for i, ln in enumerate(stripped.splitlines(), start=1)
-                if ln.strip()
-            ]
-    normalized: list[dict[str, str]] = []
-    for idx, item in enumerate(items[:40], start=1):
-        if not isinstance(item, dict):
-            continue
-        content = str(item.get("content", "")).strip()
-        if not content:
-            continue
-        status = str(item.get("status", "pending")).strip().lower()
-        if status not in {"pending", "in_progress", "completed", "cancelled"}:
-            status = "pending"
-        normalized.append({
-            "id": str(item.get("id") or f"t{idx}"),
-            "content": content,
-            "status": status,
-        })
-    return normalized
-
-
 class SelfDevPack:
-    """Layered dev pack: always-on read_lints/todo_write + Git-only `worktree` tool + opt-in NanoTask `selfdev_reload`."""
+    """Layered dev pack: always-on diagnostics, Git-only worktrees, and opt-in self-development tools."""
 
     name = "selfdev"
     version = "2.1.0"
@@ -91,7 +52,6 @@ class SelfDevPack:
         store: Store | None = None,
         manager: SelfDevManager | None = None,
         self_dev_enabled: bool = False,
-        include_todo_tool: bool = False,
         on_reload: ReloadCallback | None = None,
     ) -> None:
         self.target = target
@@ -99,7 +59,6 @@ class SelfDevPack:
         self.store = store
         self.manager = manager
         self.self_dev_enabled = self_dev_enabled
-        self.include_todo_tool = include_todo_tool
         self.on_reload = on_reload
 
     def register(self, registrar: PackRegistrar) -> None:
@@ -114,38 +73,7 @@ class SelfDevPack:
             report = await run_diagnostics(target, _coerce_str_list(paths))
             return json.dumps(report, ensure_ascii=False, indent=2)
 
-        @tool(
-            name="todo_write",
-            description="Create or update the structured task checklist for this run so multi-step plans stay visible in the UI.",
-        )
-        async def todo_write(
-            items: list[dict[str, Any]] | str,
-            ctx: ToolContext | None = None,
-        ) -> ToolResult:
-            normalized = _coerce_todo_items(items)
-            if ctx is not None:
-                ctx.state.pack_data["todos"] = normalized
-                ctx.emit_artifact(
-                    Artifact(
-                        id=new_id("todos"),
-                        kind="todos",
-                        title="Task Progress",
-                        data={"items": normalized},
-                    )
-                )
-            done = sum(1 for x in normalized if x["status"] == "completed")
-            return ToolResult.ok(
-                json.dumps(
-                    {"ok": True, "completed": done, "total": len(normalized), "items": normalized},
-                    ensure_ascii=False,
-                ),
-                call_id=ctx.call_id if ctx else "",
-                name="todo_write",
-            )
-
         registrar.add_tool(read_lints)
-        if self.include_todo_tool:
-            registrar.add_tool(todo_write)
         if self.self_dev_enabled and self.store is not None:
             self._register_trace_tool(registrar, self.store)
 

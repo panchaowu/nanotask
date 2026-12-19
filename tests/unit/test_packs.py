@@ -76,7 +76,7 @@ async def test_fs_pack_crud_and_apply_patch(tmp_path: Path) -> None:
 
     provider = ReplayProvider([
         ProviderResponse(tool_calls=(ToolCall("c1", "write", {"path": "a.py", "content": "x = 1\ny = 2\nz = 3\n"}),)),
-        ProviderResponse(tool_calls=(ToolCall("c2", "apply_patch", {"path": "a.py", "patch": "@@ -1,3 +1,3 @@\n x = 1\n-y = 2\n+y = 20\n z = 3\n"}),)),
+        ProviderResponse(tool_calls=(ToolCall("c2", "apply_patch", {"patch": "*** Begin Patch\n*** Update File: a.py\n@@\n x = 1\n-y = 2\n+y = 20\n z = 3\n*** End Patch"}),)),
         ProviderResponse(tool_calls=(ToolCall("c3", "grep", {"pattern": "y = 20"}),)),
         ProviderResponse(text="all patched"),
     ])
@@ -99,7 +99,7 @@ async def test_shell_pack_foreground_and_background(tmp_path: Path) -> None:
     assert not out.is_error and "shell_ok" in out.plain_text()
 
     process = reg.tools.get("process")
-    assert process and reg.tools.get("exec_argv") is None
+    assert process
     assert (await process.execute({"action": "invalid"}, ctx)).is_error
     assert (await process.execute({"action": "kill"}, ctx)).is_error
 
@@ -295,7 +295,7 @@ async def test_skills_and_mcp_and_subagents_and_git_and_guardrails(tmp_path: Pat
     await lt.exec_command(["git", "commit", "-m", "init"])
 
     greg = _TestRegistrar()
-    GitIsoPack(lt, non_git_backup_dir=tmp_path / "backups").register(greg)
+    GitIsoPack(lt).register(greg)
     (repo / "f.txt").write_text("v2\n", encoding="utf-8")
     diff_res = await greg.tools.get("git_diff").execute({}, ctx)  # type: ignore[union-attr]
     assert "-v1" in diff_res.plain_text() and "+v2" in diff_res.plain_text()

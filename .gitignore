@@ -37,7 +37,8 @@ ENV/
 .env
 .env.*
 !.env.example
-.nanotask/
+/.nanotask/*
+!/.nanotask/rules/
 *.sqlite3
 blobs/
 sessions/

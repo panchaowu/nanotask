@@ -144,7 +144,7 @@ nanotask/
 │   ├── fs/                         # 读写、glob、grep、outline、上下文感知 apply_patch（基于 ExecutionTarget）
 │   │   ├── pack.py
 │   │   └── patch.py
-│   ├── shell/                      # exec、exec_argv、后台进程日志流与分页（基于 ExecutionTarget）
+│   ├── shell/                      # exec、process、后台进程日志流与分页（基于 ExecutionTarget）
 │   │   ├── pack.py
 │   │   └── manager.py
 │   ├── context/                    # [已定型] 新一代上下文引擎（零旧方案残留，见第 5 节）
@@ -411,7 +411,7 @@ serve_ui(harness, port=8765)
 
 ### 5.4 模型主动归档 + 用户显式控盘
 
-- **模型主动归档（可选开关）**：向强模型暴露轻量元工具 `context_checkpoint`（将当前阶段冗长的探索日志主动折叠为一条结构化结论）与 `pin_fact`（把关键发现钉选到永不被压缩区）。
+- **模型主动归档**：用 `mission_update` 记录经验证的发现并按需折叠已完成阶段，通过 `search_run_archive` 回查原始记录。
 - **用户可视化控盘（UI + CLI）**：
   - 前端 `ContextMeter` 面板实时展示真实 Token 占比、KV Cache 命中率与各区大小；
   - 支持对任意关键消息一键 **Pin（永不压缩）**、一键手动触发结构化归档、或对指定历史消息做裁剪（Drop/Edit），所有人为干预均记录为可审计、可回放的事件。

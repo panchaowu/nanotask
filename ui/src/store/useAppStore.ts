@@ -157,7 +157,6 @@ function makeEmptyRun(runId: string): RunView {
     timeline: [],
     tool_calls: [],
     artifacts: [],
-    todos: [],
     mission: null,
   };
 }

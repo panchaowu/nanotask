@@ -140,16 +140,12 @@ class FsPack:
             name="apply_patch",
             description=(
                 "Apply a Codex patch (*** Begin Patch / *** End Patch) with Add File, Update File, "
-                "optional Move to, and Delete File sections. For a legacy single-file unified diff, pass path as well."
+                "optional Move to, and Delete File sections."
             ),
-            parameters={
-                "type": "object", "additionalProperties": False, "required": ["patch"],
-                "properties": {"path": {"type": "string"}, "patch": {"type": "string"}, "host": {"type": "string", "default": ""}},
-            },
         )
-        async def patch_file(path: str = "", patch: str = "", host: str = "", ctx: ToolContext | None = None) -> ToolResult:
-            # Keep path, patch positional order for legacy single-file callers.
-            return await apply_patch(self._target(host), path, patch, ctx)
+        async def patch_file(patch: str, host: str = "", ctx: ToolContext | None = None) -> ToolResult:
+            return await apply_patch(self._target(host), patch, ctx)
+
 
         @tool(name="move", description="Move or rename a file within the workspace.")
         async def move_file(src: str, dst: str, host: str = "") -> str:

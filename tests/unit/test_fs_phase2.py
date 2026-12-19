@@ -89,7 +89,7 @@ async def test_preflight_failure_leaves_all_files_unchanged(tmp_path: Path, body
     (tmp_path / "existing.txt").write_bytes(b"same\nother\nsame\n")
     (tmp_path / "occupied.txt").touch()
     (tmp_path / "directory").mkdir()
-    result = await apply_patch(LocalTarget(tmp_path), "", _patch("*** Add File: created.txt", "+yes", *body), None)
+    result = await apply_patch(LocalTarget(tmp_path), _patch("*** Add File: created.txt", "+yes", *body), None)
     assert result.is_error and "preflight" in result.plain_text()
     assert not result.artifacts
     assert not (tmp_path / "created.txt").exists()
@@ -102,23 +102,17 @@ def test_codex_rejects_unsafe_paths(path: str) -> None:
         parse_codex_patch(_patch(f"*** Add File: {path}", "+no"))
 
 
-async def test_legacy_positional_ranges_and_context_fallback(tmp_path: Path) -> None:
-    file = tmp_path / "legacy.txt"
-    file.write_bytes(b"same\nsame\nend\n")
-    target = LocalTarget(tmp_path)
-    result = await apply_patch(target, "legacy.txt", "@@ -0,0 +1 @@\n+start\n@@ -2 +3 @@\n-same\n+second\n", None)
-    assert result.plain_text() == "Patched legacy.txt cleanly"
-    assert file.read_bytes() == b"start\nsame\nsecond\nend\n"
-    result = await apply_patch(target, "legacy.txt", "@@ -99 +99 @@\n-end\n+finish\n", None)
-    assert not result.is_error
-    assert file.read_bytes().endswith(b"finish\n")
+async def test_apply_patch_requires_envelope(tmp_path: Path) -> None:
+    result = await apply_patch(LocalTarget(tmp_path), "@@\n-old\n+new", None)
+    assert result.is_error
+    assert not list(tmp_path.iterdir())
 
 
 async def test_preflight_rejects_symlink_escape(tmp_path: Path) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()
     _symlink(workspace / "alias", tmp_path)
-    result = await apply_patch(LocalTarget(workspace, allow_outside_read=True), "", _patch(
+    result = await apply_patch(LocalTarget(workspace, allow_outside_read=True), _patch(
         "*** Add File: created.txt", "+ok", "*** Add File: alias/escaped.txt", "+no",
     ), None)
     assert result.is_error and not list(tmp_path.glob("*.txt"))
@@ -193,7 +187,7 @@ async def test_ssh_patch_preflight_rejects_symlink_without_writes(monkeypatch: p
         CommandResult(1, "", ""),  # a component of the second path is a symlink
     ])
     monkeypatch.setattr(target, "_ssh_exec", ssh)
-    result = await apply_patch(target, "", _patch(
+    result = await apply_patch(target, _patch(
         "*** Add File: new.txt", "+new", "*** Add File: link/other.txt", "+other",
     ), None)
     assert result.is_error and "cannot validate remote path" in result.plain_text()
@@ -204,7 +198,7 @@ async def test_ssh_patch_preflight_rejects_symlink_without_writes(monkeypatch: p
 async def test_empty_file_add_and_delete_still_emit_diffs(tmp_path: Path) -> None:
     target = LocalTarget(tmp_path)
     (tmp_path / "old").touch()
-    result = await apply_patch(target, "", _patch("*** Add File: new", "*** Delete File: old"), None)
+    result = await apply_patch(target, _patch("*** Add File: new", "*** Delete File: old"), None)
     assert not result.is_error and (tmp_path / "new").read_bytes() == b""
     assert not (tmp_path / "old").exists()
     assert [a.data["diff"] for a in result.artifacts] == [

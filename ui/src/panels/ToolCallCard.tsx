@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  AlertCircle, ArrowRightLeft, Bot, CheckCircle2, ChevronDown, ChevronRight, ClipboardList,
+  AlertCircle, ArrowRightLeft, Bot, CheckCircle2, ChevronDown, ChevronRight,
   Clock, Copy, ExternalLink, FileDiff, FileOutput, FilePlus, FileText, FolderOpen, ListChecks,
   Search, Terminal, Trash2, Wrench,
 } from "lucide-react";
@@ -22,7 +22,7 @@ interface Props {
 const ICONS = {
   read: FileText, edit: FileDiff, write: FilePlus, move: FileOutput, delete: Trash2,
   terminal: Terminal, search: Search, directory: FolderOpen, agent: Bot, transfer: ArrowRightLeft,
-  lint: ListChecks, todo: ClipboardList, other: Wrench,
+  lint: ListChecks, other: Wrench,
 };
 const BADGE_TONES = {
   ok: "bg-ok/10 text-ok", bad: "bg-bad/10 text-bad", warn: "bg-warn/10 text-warn",

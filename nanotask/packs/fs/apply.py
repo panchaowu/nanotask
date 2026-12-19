@@ -10,7 +10,6 @@ from nanotask.packs.fs.patch import (
     FilePatch,
     PatchApplyError,
     apply_file_hunks,
-    apply_hunks,
     parse_codex_patch,
     unified_diff,
 )
@@ -82,31 +81,19 @@ async def _preflight(target: ExecutionTarget, operations: list[FilePatch]) -> li
             if (await target.stat(op.destination)).exists:
                 raise PatchApplyError(f"move destination already exists: {op.destination}")
         try:
-            after = apply_file_hunks(before, op.hunks, ordered=True)
+            after = apply_file_hunks(before, op.hunks)
         except PatchApplyError as exc:
             raise PatchApplyError(f"{op.path}: {exc}") from exc
         changes.append(_Change(op.path, before, after, op.destination))
     return changes
 
 
-async def apply_patch(target: ExecutionTarget, path: str, patch: str, ctx: ToolContext | None) -> ToolResult:
-    """Apply a Codex envelope or a legacy (path, unified diff) without preflight writes."""
+async def apply_patch(target: ExecutionTarget, patch: str, ctx: ToolContext | None) -> ToolResult:
+    """Preflight a complete Codex patch before making any writes."""
     name = "apply_patch"
     call_id = ctx.call_id if ctx else ""
-    if not isinstance(patch, str) or not isinstance(path, str):
-        return ToolResult.error("path and patch must be strings", call_id=call_id, name=name)
-    codex = patch.lstrip().startswith("*** Begin Patch")
     try:
-        if codex:
-            if path:
-                raise PatchApplyError("omit path for a Codex patch; file paths are in the patch")
-            changes = await _preflight(target, parse_codex_patch(patch))
-        else:
-            if not path:
-                raise PatchApplyError("pass a Codex patch, or supply path with a legacy unified diff")
-            await target.validate_write_path(path)
-            before = await _read_file(target, path)
-            changes = [_Change(path, before, apply_hunks(before or "", patch))]
+        changes = await _preflight(target, parse_codex_patch(patch))
         # Validate UTF-8 encodability and prepare diffs before the first write.
         artifacts = []
         for change in changes:
@@ -128,7 +115,7 @@ async def apply_patch(target: ExecutionTarget, path: str, patch: str, ctx: ToolC
                 parts=(TextPart(f"Patch write failed at {change.path}: {exc}. The patch may be partially applied."),),
             )
         applied.append(artifact)
-    summary = f"Patched {path} cleanly" if not codex else f"Applied patch to {len(changes)} file(s):\n" + "\n".join(
+    summary = f"Applied patch to {len(changes)} file(s):\n" + "\n".join(
         artifact.title for artifact in applied
     )
     return ToolResult.ok(summary, call_id=call_id, name=name, artifacts=tuple(applied))

@@ -38,7 +38,7 @@ server/ & cli/ (Layer 4: thin WS Hub, Projection, AI Debug Bridge, CLI)
   - Prompt-Cache-first 3-Block layout (Immutable Static Prefix / Append-Only Transcript / Ephemeral Tail)
   - L1 immediate large-output offloading + `media_retention_turns` screenshot pixel decay
   - L2 block observation clearing (never mutates assistant `tool_calls` arguments)
-  - L3 structured 5-slot anti-amnesia handoff + domain `extra_slots` + `pin_fact` / `context_checkpoint`
+  - L3 structured 5-slot anti-amnesia handoff + domain `extra_slots` + `mission_update` / `search_run_archive`
 - **External SDK (`nanotask/app/`)**:
   - `HarnessBuilder` + `HarnessProfile` (`on_bootstrap`, `tools`, `verifiers`, `context_extra_slots`) + `with_deps(...)`
   - `RunHandle` (`steer`, `approve_and_resume`, `reject_and_resume`, `provide_human_input_and_resume`, `fork_state`)

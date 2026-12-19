@@ -733,7 +733,7 @@ export function SettingsModal({
               <input
                 value={askToolsStr}
                 onChange={(e) => setAskToolsStr(e.target.value)}
-                placeholder="e.g. delete, git_rollback, mcp_*"
+                placeholder="e.g. delete, exec, mcp_*"
                 className="w-full rounded-lg border border-line-strong bg-canvas px-3 py-2 font-mono text-xs text-ink placeholder-ink-muted focus:border-accent focus:outline-none"
               />
             </div>

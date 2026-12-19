@@ -3,15 +3,12 @@ import {
   ArrowDown,
   Bot,
   Brain,
-  CheckCircle2,
   ChevronDown,
   ChevronRight,
-  Circle,
   Compass,
   FileCode,
   FileDiff,
   GitFork,
-  ListChecks,
   Loader2,
   Paperclip,
   RotateCcw,
@@ -539,45 +536,6 @@ export function TimelinePanel({
                   )}
                 </div>
               )}
-            </div>
-          )}
-
-          {activeRun && activeRun.todos && activeRun.todos.length > 0 && (
-            <div className="rounded-xl border border-line bg-surface/80 px-4 py-3 text-xs">
-              <div className="mb-2 flex items-center justify-between">
-                <span className="flex items-center gap-1.5 font-semibold text-ink">
-                  <ListChecks className="h-3.5 w-3.5 text-accent" />
-                  Plan &amp; Progress
-                </span>
-                <span className="font-mono text-[11px] text-ink-muted">
-                  {activeRun.todos.filter((t) => t.status === "completed").length}/
-                  {activeRun.todos.length} done
-                </span>
-              </div>
-              <div className="space-y-1.5">
-                {activeRun.todos.map((item) => (
-                  <div key={item.id} className="flex items-center gap-2">
-                    {item.status === "completed" ? (
-                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-ok" />
-                    ) : item.status === "in_progress" ? (
-                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
-                    ) : (
-                      <Circle className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
-                    )}
-                    <span
-                      className={
-                        item.status === "completed"
-                          ? "text-ink-muted line-through"
-                          : item.status === "in_progress"
-                            ? "font-medium text-ink"
-                            : "text-ink-secondary"
-                      }
-                    >
-                      {item.content}
-                    </span>
-                  </div>
-                ))}
-              </div>
             </div>
           )}
 

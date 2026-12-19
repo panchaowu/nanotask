@@ -578,11 +578,10 @@ export function App() {
     }
     if (panel === "mission") {
       const latestMissionRun =
-        [...threadRuns].reverse().find((r) => r.mission || r.todos.length > 0) ?? activeRun;
+        [...threadRuns].reverse().find((r) => r.mission) ?? activeRun;
       return (
         <MissionPanel
           mission={latestMissionRun?.mission ?? null}
-          todos={latestMissionRun?.todos ?? []}
           runId={latestMissionRun?.run_id ?? ""}
           turn={latestMissionRun?.turn ?? 0}
           status={latestMissionRun?.status ?? ""}

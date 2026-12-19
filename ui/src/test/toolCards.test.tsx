@@ -28,14 +28,14 @@ describe("semantic tool cards", () => {
     expect(screen.getByText("Raw Arguments / Output")).toBeInTheDocument();
   });
 
-  it("highlights unified diff hunks and excludes file headers from totals", () => {
-    render(<ToolCallCard {...defaults} toolName="apply_patch" argumentsObj={{ path: "app.py", patch: "--- a/app.py\n+++ b/app.py\n@@ -7 +7 @@\n--- old\n+++ new\n" }} output="Patched app.py cleanly" />);
-    const toggle = screen.getByRole("button", { name: /Edit app\.py/ });
+  it("highlights Codex patch hunks and excludes file headers from totals", () => {
+    render(<ToolCallCard {...defaults} toolName="apply_patch" argumentsObj={{ patch: "*** Begin Patch\n*** Update File: app.py\n@@ def f():\n--- old\n+++ new\n*** End Patch" }} output="Applied patch to 1 file(s):\napp.py" />);
+    const toggle = screen.getByRole("button", { name: /Apply patch/ });
     expect(within(toggle).getByText("+1")).toBeInTheDocument();
     expect(within(toggle).getByText("-1")).toBeInTheDocument();
     fireEvent.click(toggle);
-    expect(screen.getByText("@@ -7 +7 @@")).toHaveClass("text-accent");
-    expect(screen.getByText("+++ b/app.py")).not.toHaveClass("text-ok");
+    expect(screen.getByText("@@ def f():")).toHaveClass("text-accent");
+    expect(screen.getByText("*** Update File: app.py")).not.toHaveClass("text-ok");
     expect(screen.getByText("+++ new")).toHaveClass("text-ok");
   });
 
@@ -77,7 +77,7 @@ describe("semantic tool cards", () => {
     const onOpenFile = vi.fn();
     const { container } = render(<>
       <ToolCallCard {...defaults} toolName="write" argumentsObj={{ path: "src/app.py", content: "return 'é'\n" }} output="Wrote app.py" />
-      <ToolCallCard {...defaults} toolName="host_read" argumentsObj={{ host: "mac", path: "C:\\src\\util.py", offset: 7, limit: 2 }} output={"[ssh://mac] C:\\src\\util.py (lines 7-8 of 8, 36 bytes)\n     7|def util():\n     8|    return 1"} onOpenFile={onOpenFile} />
+      <ToolCallCard {...defaults} toolName="read" argumentsObj={{ host: "mac", path: "C:\\src\\util.py", offset: 7, limit: 2 }} output={"     7|def util():\n     8|    return 1"} onOpenFile={onOpenFile} />
     </>);
     const write = screen.getByRole("button", { name: /Write app\.py/ });
     expect(within(write).getByText("1 lines")).toBeInTheDocument();
@@ -111,12 +111,12 @@ describe("semantic tool cards", () => {
 
   it("lists remote directory entries and capped grep matches without counting the marker", () => {
     render(<>
-      <ToolCallCard {...defaults} toolName="host_list_dir" argumentsObj={{ path: "src", host: "mac" }} output='{"entries":[{"path":"src/app.py","is_dir":false,"size":42}]}' />
+      <ToolCallCard {...defaults} toolName="list_dir" argumentsObj={{ path: "src", host: "mac" }} output="f       42 app.py" />
       <ToolCallCard {...defaults} toolName="grep" argumentsObj={{ pattern: "hello" }} output={"app.py:2:print('hello')\n... (capped at 1 matches)"} />
     </>);
     fireEvent.click(screen.getByRole("button", { name: /List dir src.*1 items/ }));
     fireEvent.click(screen.getByRole("button", { name: /Grep "hello".*1\+ matches/ }));
-    expect(screen.getByText("src/app.py")).toBeInTheDocument();
+    expect(screen.getByText("app.py")).toBeInTheDocument();
     expect(screen.getByText("42 B")).toBeInTheDocument();
     expect(screen.getByText("app.py:2")).toBeInTheDocument();
     expect(screen.getByText("... (capped at 1 matches)")).toBeInTheDocument();
@@ -138,7 +138,7 @@ it("shows readable per-call live activity and elapsed time in the timeline", () 
   vi.setSystemTime(new Date("2026-12-19T12:00:10Z"));
   const run = runningRun([
     live("read", { path: "src/app.py", limit: 120 }, "2026-12-19T12:00:05Z"),
-    live("host_exec", { host: "mac", command: "ls -la", cwd: "src" }, "2026-12-19T12:00:09Z"),
+    live("exec", { host: "mac", command: "ls -la", cwd: "src" }, "2026-12-19T12:00:09Z"),
   ]);
   render(<TimelinePanel runs={[run]} activeRun={run} modelName="model" activeHostId="local" selectedFilePath="" token="" readOnlyMode={false} onToggleReadOnly={vi.fn()} onStartRun={vi.fn()} onSteer={vi.fn()} onCancel={vi.fn()} />);
   expect(screen.getByText("Reading app.py (L1-120)…")).toBeInTheDocument();

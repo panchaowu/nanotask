@@ -76,12 +76,6 @@ export interface SettingsView {
   policy: PolicySettingsView;
 }
 
-export interface TodoItemView {
-  id: string;
-  content: string;
-  status: "pending" | "in_progress" | "completed" | "cancelled";
-}
-
 export interface MissionPhaseView {
   id: string;
   title: string;
@@ -218,7 +212,6 @@ export interface RunView {
   timeline: TimelineEntry[];
   tool_calls: ToolCallView[];
   artifacts: ArtifactView[];
-  todos: TodoItemView[];
   mission: MissionView | null;
 }
 

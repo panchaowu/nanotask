@@ -82,12 +82,6 @@ class SettingsView(ProtocolModel):
     policy: PolicySettingsView = Field(default_factory=PolicySettingsView)
 
 
-class TodoItemView(ProtocolModel):
-    id: str
-    content: str
-    status: Literal["pending", "in_progress", "completed", "cancelled"] = "pending"
-
-
 class MissionPhaseView(ProtocolModel):
     id: str
     title: str
@@ -222,7 +216,6 @@ class RunView(ProtocolModel):
     timeline: list[TimelineEntry] = Field(default_factory=list)
     tool_calls: list[ToolCallView] = Field(default_factory=list)
     artifacts: list[ArtifactView] = Field(default_factory=list)
-    todos: list[TodoItemView] = Field(default_factory=list)
     mission: MissionView | None = None
 
 
@@ -372,12 +365,6 @@ export interface SettingsView {
   policy: PolicySettingsView;
 }
 
-export interface TodoItemView {
-  id: string;
-  content: string;
-  status: "pending" | "in_progress" | "completed" | "cancelled";
-}
-
 export interface MissionPhaseView {
   id: string;
   title: string;
@@ -514,7 +501,6 @@ export interface RunView {
   timeline: TimelineEntry[];
   tool_calls: ToolCallView[];
   artifacts: ArtifactView[];
-  todos: TodoItemView[];
   mission: MissionView | null;
 }
 

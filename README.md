@@ -15,12 +15,12 @@ NanoTask V2 combines a tiny pure-stdlib execution kernel with composable capabil
 ## Key Capabilities / 核心能力
 
 ### 1. Session-Agnostic Multi-Device SSH Collaboration / 跨设备协同
-- **One session, all devices**: Conversations are never locked to a single host. The AI can inspect, connect, edit files, run commands, and transfer binary/text files directly between **Local**, **macOS**, **Linux**, **Android (Toybox)**, and **iOS** in one continuous session (`host_list`, `host_connect`, `host_list_dir`, `host_read`, `host_write`, `host_exec`, `host_transfer` with SHA-256 verification).
+- **One session, all devices**: Conversations are never locked to a single host. The AI can inspect, connect, edit files, run commands, and transfer binary/text files directly between **Local**, **macOS**, **Linux**, **Android (Toybox)**, and **iOS** in one continuous session (`host_list`, `host_connect`, `host` on file tools and `exec`, and SHA-256-verified `host_transfer`).
 - **Zero remote Python required**: Agentless SSH mode works out-of-the-box on macOS BSD, Linux GNU, and Android/iOS minimal shells.
 - **Full WebUI SSH Manager**: Add, edit, test, browse remote directories, and delete SSH targets directly from the sidebar, supporting both key/passwordless auth and native OpenSSH `SSH_ASKPASS` password auth (persisted in SQLite, never echoed back in plaintext).
 
 ### 2. Async Multi-Model Subagents & Live Split Inspector / 异步子 Agent 监控台
-- **Sync & Async background execution**: Spawn isolated child agents (`worker`, `explore`, `reviewer`, `test_runner`) with non-overlapping write-scope locking (`WriteScopeRegistry`) and `background=True` non-blocking execution (`spawn_subagent`, `subagent_list`, `subagent_status`, `subagent_wait`, `subagent_cancel`).
+- **Sync & Async background execution**: Spawn isolated child agents (`worker`, `explore`, `reviewer`, `test_runner`) with non-overlapping write-scope locking (`WriteScopeRegistry`) and `background=True` non-blocking execution (`spawn_subagent` and `subagent(action=...)`).
 - **Full capability inheritance & per-subagent overrides**: Every child agent inherits all parent SSH connections, MCP tools, skills, and policies — and uses the parent model by default while supporting optional per-subagent `model` and `host` overrides.
 - **Left-Tree / Right-Inspector Monitor**: Real-time streaming tree view of all root & child runs, live tool calls, streaming output, context/cache stats, and single-subagent stop controls.
 

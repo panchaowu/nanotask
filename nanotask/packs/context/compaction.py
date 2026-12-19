@@ -184,7 +184,7 @@ def build_structured_handoff(
         + (custom_summary if custom_summary else ("\n".join(recent_actions[-10:]) or "- Continuing task")),
     ])
     for slot in extra_slots:
-        sections.append(f"## {slot}\n- (preserve domain facts here via pin_fact)")
+        sections.append(f"## {slot}\n- (preserve verified domain facts via mission_update)")
 
     handoff_msg = Message(
         role="user",

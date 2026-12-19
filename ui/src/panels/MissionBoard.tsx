@@ -8,12 +8,11 @@ import {
   ExternalLink,
   HelpCircle,
   Lightbulb,
-  ListChecks,
   Loader2,
   RefreshCw,
 } from "lucide-react";
 import { useState } from "react";
-import type { MissionView, TodoItemView } from "../generated/protocol";
+import type { MissionView } from "../generated/protocol";
 
 interface BoardProps {
   mission: MissionView;
@@ -266,14 +265,13 @@ export function MissionBoard({
 
 interface PanelProps {
   mission: MissionView | null;
-  todos: TodoItemView[];
   runId: string;
   turn: number;
   status: string;
 }
 
-export function MissionPanel({ mission, todos, runId, turn, status }: PanelProps) {
-  if (!mission && todos.length === 0) {
+export function MissionPanel({ mission, runId, turn, status }: PanelProps) {
+  if (!mission) {
     return (
       <div className="min-h-0 flex-1 overflow-y-auto p-6">
         <div
@@ -505,42 +503,6 @@ export function MissionPanel({ mission, todos, runId, turn, status }: PanelProps
           </div>
         )}
 
-        {/* Step Checklist (todos) */}
-        {todos.length > 0 && (
-          <div className="rounded-2xl border border-line bg-surface p-5">
-            <div className="mb-3 flex items-center justify-between">
-              <span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
-                <ListChecks className="h-4 w-4 text-accent" />
-                Step Checklist
-              </span>
-              <span className="font-mono text-xs text-ink-muted">
-                {todos.filter((t) => t.status === "completed").length}/{todos.length} done
-              </span>
-            </div>
-            <div className="space-y-2 text-xs">
-              {todos.map((item) => (
-                <div key={item.id} className="flex items-center gap-2">
-                  {item.status === "completed" ? (
-                    <CheckCircle2 className="h-4 w-4 shrink-0 text-ok" />
-                  ) : item.status === "in_progress" ? (
-                    <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent" />
-                  ) : (
-                    <Circle className="h-4 w-4 shrink-0 text-ink-muted" />
-                  )}
-                  <span
-                    className={
-                      item.status === "completed"
-                        ? "text-ink-muted line-through"
-                        : "text-ink"
-                    }
-                  >
-                    {item.content}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        )}
       </div>
     </div>
   );

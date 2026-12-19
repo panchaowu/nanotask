@@ -14,6 +14,8 @@ This repository is **NanoTask V2**, a cross-platform microkernel AI Agent harnes
    - Whenever `nanotask/server/protocol.py` changes, regenerate `ui/src/generated/protocol.ts` via `python -m nanotask codegen --out ui/src/generated/protocol.ts`.
    - Zero hardcoded Tailwind palette classes (`bg-zinc-*`, `text-indigo-*`, etc.) in `ui/src/`; use semantic tokens (`bg-canvas`, `bg-sidebar`, `bg-surface`, `text-ink`, `bg-accent`, etc.).
 
+**Zero Legacy / No Backward-Compatibility Shims**: When evolving architecture, protocols, tools, or UI, delete superseded code, compatibility flags, deprecated aliases and fields, parallel data models, and dead branches. Migrate every caller, fixture, and test in the same change; regenerate protocol bindings when the schema changes.
+
 ## Verification Gate (Run Before Finishing Any Change)
 ```bash
 # Python

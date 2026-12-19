@@ -16,7 +16,6 @@ from nanotask.server.protocol import (
     SettingsView,
     ThreadView,
     TimelineEntry,
-    TodoItemView,
     ToolCallView,
     UIStateSnapshot,
 )
@@ -308,21 +307,8 @@ def _apply_control_events(run: RunView, event: RunEvent, p: dict[str, Any]) -> N
     if kind == EventKind.ARTIFACT_CREATED:
         art_kind = str(p.get("kind", "text"))
         art_data = dict(p.get("data", {})) if isinstance(p.get("data"), dict) else {}
-        if art_kind == "context.pinned":
-            _apply_pinned_facts(run, [art_data.get("fact")])
-            return
         if art_kind == "context.compacted":
             run.context.compactions += 1
-            return
-        if art_kind == "todos" and isinstance(art_data.get("items"), list):
-            parsed_todos: list[TodoItemView] = []
-            for item in art_data["items"]:
-                if isinstance(item, dict):
-                    try:
-                        parsed_todos.append(TodoItemView.model_validate(item))
-                    except Exception:
-                        continue
-            run.todos = parsed_todos
             return
         if art_kind == "mission":
             try:

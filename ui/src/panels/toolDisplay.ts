@@ -1,6 +1,6 @@
 // Present the wire formats emitted by the tool packs without changing ServerState.
 export type ToolArgs = Record<string, unknown>;
-type Kind = "read" | "edit" | "write" | "move" | "delete" | "terminal" | "search" | "directory" | "agent" | "transfer" | "lint" | "todo" | "other";
+type Kind = "read" | "edit" | "write" | "move" | "delete" | "terminal" | "search" | "directory" | "agent" | "transfer" | "lint" | "other";
 type Tone = "ok" | "bad" | "warn";
 export type DiffLine = { text: string; kind: "add" | "remove" | "hunk" | "context" };
 export type ResultRow = { label: string; detail?: string };
@@ -55,41 +55,32 @@ function editLines(before: string, after: string): DiffLine[] {
 }
 
 function patchLines(patch: string): DiffLine[] {
-  let inHunk = false;
   return lines(patch).map((text) => {
-    if (text.startsWith("@@")) {
-      inHunk = true;
-      return { text, kind: "hunk" };
-    }
-    if (text.startsWith("diff ")) inHunk = false;
-    if (!inHunk && /^(?:--- |\+\+\+ |diff |index )/.test(text)) return { text, kind: "context" };
+    if (text.startsWith("@@")) return { text, kind: "hunk" };
     return { text, kind: text.startsWith("+") ? "add" : text.startsWith("-") ? "remove" : "context" };
   });
 }
 
-function readCode(name: string, output: string) {
-  const body = name === "host_read" && /^\[[^\n]+\] .+ \(lines \d+-\d+ of \d+, \d+ bytes\)\r?\n/.test(output)
-    ? output.slice(output.indexOf("\n") + 1) : output;
-  const rows = lines(body);
+function readCode(output: string) {
+  const rows = lines(output);
   const last = rows.at(-1);
   const note = last && /^\.\.\. \(\d+ more lines; total \d+\)$/.test(last) ? rows.pop() : undefined;
   const numbered = rows.length > 0 && rows.every((line) => /^\s*\d+\|/.test(line));
-  return { text: numbered ? rows.map((line) => line.replace(/^\s*\d+\|/, "")).join("\n") : note ? rows.join("\n") : body, note };
+  return { text: numbered ? rows.map((line) => line.replace(/^\s*\d+\|/, "")).join("\n") : note ? rows.join("\n") : output, note };
 }
 
-function terminalDisplay(name: string, args: ToolArgs, output: string, host?: string): ToolDisplay {
+function terminalDisplay(mode: "exec" | "start" | "output" | "kill", args: ToolArgs, output: string, host?: string): ToolDisplay {
   const str = (key: string) => typeof args[key] === "string" ? args[key] as string : "";
-  const process = name.startsWith("process_");
+  const process = mode !== "exec";
   const job = process ? object(output) : {};
   const jobId = str("process_id") || (typeof job.process_id === "string" ? job.process_id : "");
-  const argv = Array.isArray(args.argv) ? args.argv.map((arg) => typeof arg === "string" && /^[\w./:@%+=,-]+$/.test(arg) ? arg : JSON.stringify(arg)).join(" ") : "";
-  const command = str("command") || argv || (typeof job.command === "string" ? job.command : "");
+  const command = str("command") || (typeof job.command === "string" ? job.command : "");
   const cwd = str("cwd") || (typeof job.cwd === "string" ? job.cwd : command ? "." : "");
   const header = !process && output.match(/^(?:host=\S+ )?exit_code=(-?\d+) timed_out=(True|False) duration=[\d.]+s(?:\r?\n|$)/);
   const exit = header ? Number(header[1]) : typeof job.exit_code === "number" ? job.exit_code : undefined;
   const timeout = header ? header[2] === "True" : job.status === "timeout";
-  const action = name === "process_output" ? "Read process output" : name === "process_kill" ? "Stop process" : "Run command";
-  const title = name === "process_output" || name === "process_kill" ? `${action} ${jobId}`.trim() : command ? `$ ${command}` : action;
+  const action = mode === "output" ? "Read process output" : mode === "kill" ? "Stop process" : "Run command";
+  const title = mode === "output" || mode === "kill" ? `${action} ${jobId}`.trim() : command ? `$ ${command}` : action;
   const badges: ToolDisplay["badges"] = [];
   if (host) badges.push({ text: host });
   if (cwd) badges.push({ text: `in ${cwd}` });
@@ -114,7 +105,7 @@ function terminalDisplay(name: string, args: ToolArgs, output: string, host?: st
   }
   const activity = command && title.startsWith("$")
     ? `Running ${host ? `[${host}] ` : ""}$ ${command}${cwd ? ` (in ${cwd})` : ""}`
-    : name === "process_kill" ? `Stopping process ${jobId}` : name === "process_output" ? `Reading process output ${jobId}` : "Running command";
+    : mode === "kill" ? `Stopping process ${jobId}` : mode === "output" ? `Reading process output ${jobId}` : "Running command";
   return { kind: "terminal", title, activity: activity.trim(), badges, host, terminal: { command, cwd, sections } };
 }
 
@@ -128,12 +119,11 @@ export function describeTool(name: string, args: ToolArgs, output?: string, isEr
   const base = { badges, host };
   const file = basename(path) || "file";
   switch (name) {
-    case "read":
-    case "host_read": {
+    case "read": {
       const start = integer("offset", 1);
       const range = `L${start}-${start + integer("limit", 200) - 1}`;
       badges.push({ text: range });
-      return { ...base, kind: "read", title: `Read ${file}`, activity: `Reading ${file} (${range})${host ? ` on ${host}` : ""}`, path, code: !isError && output !== undefined ? readCode(name, output) : undefined };
+      return { ...base, kind: "read", title: `Read ${file}`, activity: `Reading ${file} (${range})${host ? ` on ${host}` : ""}`, path, code: !isError && output !== undefined ? readCode(output) : undefined };
     }
     case "edit":
     case "apply_patch": {
@@ -141,10 +131,12 @@ export function describeTool(name: string, args: ToolArgs, output?: string, isEr
       badges.push({ text: `+${diff.filter((line) => line.kind === "add").length}`, tone: "ok" }, { text: `-${diff.filter((line) => line.kind === "remove").length}`, tone: "bad" });
       if (isError) badges.push({ text: "not applied", tone: "warn" });
       else if (args.replace_all === true) badges.push({ text: "per replacement" });
+      if (name === "apply_patch") {
+        return { ...base, kind: "edit", title: "Apply patch", activity: "Applying patch", diff };
+      }
       return { ...base, kind: "edit", title: `Edit ${file}`, activity: `Editing ${file}`, path, diff };
     }
-    case "write":
-    case "host_write": {
+    case "write": {
       const text = str("content");
       badges.push({ text: `${lines(text).length} lines` }, { text: `${new TextEncoder().encode(text).length} B` });
       return { ...base, kind: "write", title: `Write ${file}`, activity: `Writing ${file}${host ? ` on ${host}` : ""}`, path, code: { text } };
@@ -157,15 +149,15 @@ export function describeTool(name: string, args: ToolArgs, output?: string, isEr
     case "process": {
       const action = str("action");
       if (action === "start" || action === "output" || action === "kill") {
-        return terminalDisplay(`process_${action}`, args, output ?? "", host);
+        return terminalDisplay(action, args, output ?? "", host);
       }
       const title = action === "list" ? "List processes" : "Manage processes";
       return { ...base, kind: "terminal", title, activity: title, terminal: { command: "", cwd: "", sections: output ? [{ label: "[processes]", text: output }] : [] } };
     }
-    case "exec": case "exec_argv": case "host_exec": case "process_start": case "process_output": case "process_kill":
-      return terminalDisplay(name, args, output ?? "", host);
-    case "grep": case "glob": case "list_dir": case "host_list_dir": {
-      const directory = name.endsWith("list_dir");
+    case "exec":
+      return terminalDisplay("exec", args, output ?? "", host);
+    case "grep": case "glob": case "list_dir": {
+      const directory = name === "list_dir";
       const target = directory ? path || "." : JSON.stringify(str("pattern"));
       const verb = directory ? "List dir" : name === "grep" ? "Grep" : "Glob";
       const scope = str("glob_pattern") || str("root");
@@ -173,21 +165,13 @@ export function describeTool(name: string, args: ToolArgs, output?: string, isEr
       let rows: ResultRow[] | undefined;
       let note: string | undefined;
       if (output !== undefined && !isError) {
-        if (name === "host_list_dir") {
-          const entries = object(output).entries;
-          if (Array.isArray(entries)) rows = entries.flatMap((entry: unknown): ResultRow[] => {
-            if (!entry || typeof entry !== "object" || !("path" in entry) || typeof entry.path !== "string") return [];
-            return [{ label: entry.path, detail: "is_dir" in entry && entry.is_dir ? "directory" : "size" in entry ? `${entry.size} B` : undefined }];
-          });
-        } else {
-          rows = lines(output).flatMap((line): ResultRow[] => {
-            if (line === "(no matches)" || line === "(empty directory)") return [];
-            if (/^\.\.\. \(capped at \d+ matches\)$/.test(line)) { note = line; return []; }
-            const hit = name === "grep" ? line.match(/^(.+?):(\d+):(.*)$/) : null;
-            const item = directory ? line.match(/^([df])\s+(\d+) (.*)$/) : null;
-            return [hit ? { label: `${hit[1]}:${hit[2]}`, detail: hit[3] } : item ? { label: item[3], detail: item[1] === "d" ? "directory" : `${item[2]} B` } : { label: line }];
-          });
-        }
+        rows = lines(output).flatMap((line): ResultRow[] => {
+          if (line === "(no matches)" || line === "(empty directory)") return [];
+          if (/^\.\.\. \(capped at \d+ matches\)$/.test(line)) { note = line; return []; }
+          const hit = name === "grep" ? line.match(/^(.+?):(\d+):(.*)$/) : null;
+          const item = directory ? line.match(/^([df])\s+(\d+) (.*)$/) : null;
+          return [hit ? { label: `${hit[1]}:${hit[2]}`, detail: hit[3] } : item ? { label: item[3], detail: item[1] === "d" ? "directory" : `${item[2]} B` } : { label: line }];
+        });
         if (rows) badges.unshift({ text: `${rows.length}${note ? "+" : ""} ${directory ? "items" : "matches"}` });
       }
       return { ...base, kind: directory ? "directory" : "search", title: `${verb} ${target}`, activity: `${directory ? "Listing" : "Searching"} ${target}${host ? ` on ${host}` : ""}`, rows, note };
@@ -217,11 +201,6 @@ export function describeTool(name: string, args: ToolArgs, output?: string, isEr
       const count = Array.isArray(args.paths) ? args.paths.length : str("paths").split(/[\r\n,]+/).filter((p) => p.trim()).length;
       const scope = count ? `${count} ${count === 1 ? "file" : "files"}` : "workspace";
       return { ...base, kind: "lint", title: `Lint ${scope}`, activity: `Linting ${scope}` };
-    }
-    case "todo_write": {
-      const count = object(output ?? "").total;
-      const items = typeof count === "number" ? count : Array.isArray(args.items) ? args.items.length : undefined;
-      return { ...base, kind: "todo", title: "Update checklist", activity: "Updating checklist", badges: items === undefined ? badges : [{ text: `${items} tasks` }] };
     }
     default: {
       const title = name.replace(/_/g, " ") || "Tool";

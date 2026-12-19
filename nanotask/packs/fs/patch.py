@@ -1,4 +1,4 @@
-"""Context-aware unified diff applier for FsPack (inspired by Codex apply_patch)."""
+"""Codex patch parsing, context matching, and unified diff rendering for FsPack."""
 
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ class PatchHunk:
     new_lines: tuple[str, ...]
     anchor: str | None = None
     at_eof: bool = False
-    old_start: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -112,84 +111,32 @@ def parse_codex_patch(patch_text: str) -> list[FilePatch]:
     return operations
 
 
-def parse_simple_hunks(patch_text: str) -> list[PatchHunk]:
-    """Parse standard unified diff hunks (@@ ... @@ with ' ', '-', '+' lines)."""
-    hunks: list[PatchHunk] = []
-    old_buf: list[str] = []
-    new_buf: list[str] = []
-    in_hunk = False
-    old_start: int | None = None
-
-    for line in patch_text.splitlines():
-        if line.startswith("@@"):
-            if in_hunk and (old_buf or new_buf):
-                hunks.append(PatchHunk(tuple(old_buf), tuple(new_buf), old_start=old_start))
-                old_buf, new_buf = [], []
-            position = re.match(r"@@ -(\d+)(?:,(\d+))? \+\d+(?:,\d+)? @@", line)
-            old_start = None
-            if position:
-                old_start = int(position[1]) - (position[2] != "0")
-            in_hunk = True
-            continue
-        if not in_hunk:
-            if line.startswith(("--- ", "+++ ", "diff ", "index ")):
-                continue
-            if line.startswith((" ", "-", "+")):
-                in_hunk = True
-            else:
-                continue
-        if line.startswith("-"):
-            old_buf.append(line[1:])
-        elif line.startswith("+"):
-            new_buf.append(line[1:])
-        elif line.startswith(" "):
-            old_buf.append(line[1:])
-            new_buf.append(line[1:])
-        elif line.startswith("\\"):
-            continue
-
-    if in_hunk and (old_buf or new_buf):
-        hunks.append(PatchHunk(tuple(old_buf), tuple(new_buf), old_start=old_start))
-    if not hunks:
-        raise PatchApplyError("patch contains no valid hunks")
-    return hunks
-
-
-def apply_hunks(original_text: str, patch_text: str) -> str:
-    """Apply a legacy single-file unified diff."""
-    return apply_file_hunks(original_text, tuple(parse_simple_hunks(patch_text)))
-
-
-def apply_file_hunks(original_text: str, hunks: tuple[PatchHunk, ...], *, ordered: bool = False) -> str:
+def apply_file_hunks(original_text: str, hunks: tuple[PatchHunk, ...]) -> str:
     if not hunks:
         return original_text
     trailing_nl = original_text.endswith("\n")
     eol = "\r\n" if "\r\n" in original_text and "\n" not in original_text.replace("\r\n", "") else "\n"
     lines = original_text.removesuffix(eol).split(eol) if original_text else []
     cursor = 0
-    shift = 0
 
     for idx, hunk in enumerate(hunks, start=1):
         old = list(hunk.old_lines)
         new = list(hunk.new_lines)
         if hunk.anchor is not None:
-            anchor = _match_position(lines, [hunk.anchor], range(cursor, len(lines)), None, idx)
+            anchor = _match_position(lines, [hunk.anchor], range(cursor, len(lines)), idx)
             # The anchor can itself be the first context/removal line.
             cursor = anchor if old and old[0] == hunk.anchor else anchor + 1
-        hint = hunk.old_start + shift if hunk.old_start is not None else None
         last = len(lines) - len(old)
         if hunk.at_eof:
             candidates = range(last, last + 1) if last >= cursor else range(0)
         elif not old:
-            insertion = hint if hint is not None else (cursor if hunk.anchor is not None else last)
+            insertion = cursor if hunk.anchor is not None else last
             candidates = range(insertion, insertion + 1) if cursor <= insertion <= last else range(0)
         else:
             candidates = range(cursor, last + 1)
-        pos = _match_position(lines, old, candidates, hint, idx)
+        pos = _match_position(lines, old, candidates, idx)
         lines[pos : pos + len(old)] = new
-        shift += len(new) - len(old)
-        if ordered:
-            cursor = pos + len(new)
+        cursor = pos + len(new)
 
     result = eol.join(lines)
     if lines and (trailing_nl or not original_text):
@@ -197,9 +144,7 @@ def apply_file_hunks(original_text: str, hunks: tuple[PatchHunk, ...], *, ordere
     return result
 
 
-def _match_position(lines: list[str], old: list[str], positions: range, hint: int | None, idx: int) -> int:
-    if hint is not None and hint in positions and lines[hint : hint + len(old)] == old:
-        return hint
+def _match_position(lines: list[str], old: list[str], positions: range, idx: int) -> int:
     matches = [pos for pos in positions if lines[pos : pos + len(old)] == old]
     if not matches:
         trimmed = [line.rstrip() for line in old]
