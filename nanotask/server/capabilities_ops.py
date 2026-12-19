@@ -169,4 +169,8 @@ def apply_policy_update(policy: PolicySettingsView, payload: dict[str, Any]) -> 
         policy.context_window_tokens = max(4_000, int(payload["context_window_tokens"]))
     if "media_retention_turns" in payload:
         policy.media_retention_turns = max(0, int(payload["media_retention_turns"]))
+    if "self_dev_enabled" in payload:
+        policy.self_dev_enabled = bool(payload["self_dev_enabled"])
+    if "self_dev_require_approval" in payload:
+        policy.self_dev_require_approval = bool(payload["self_dev_require_approval"])
     return policy

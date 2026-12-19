@@ -228,6 +228,7 @@ def coding_harness(
     child_event_listener: Callable[[RunEvent], Awaitable[None] | None] | None = None,
     on_child_started: Callable[[RunHandle, ChildRunRequest, str, str], None] | None = None,
     selfdev_manager: SelfDevManager | None = None,
+    self_dev_enabled: bool = False,
     on_selfdev_reload: ReloadCallback | None = None,
 ) -> Harness:
     """Full-featured engineering harness: Fs + Shell + Git + Hosts + Context + Policy + Skills + MCP + Subagents + Guardrails."""
@@ -292,6 +293,7 @@ def coding_harness(
             exec_target,
             read_only=read_only,
             manager=selfdev_manager,
+            self_dev_enabled=self_dev_enabled,
             on_reload=on_selfdev_reload,
         )
     )

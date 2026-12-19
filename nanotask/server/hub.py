@@ -954,6 +954,10 @@ class ControlPlaneHub:
                 max_seconds=pol.max_seconds,
                 context_window_tokens=pol.context_window_tokens,
             )
+            ask_tools = list(pol.ask_tools)
+            if pol.self_dev_enabled and pol.self_dev_require_approval and "selfdev_reload" not in ask_tools:
+                ask_tools.append("selfdev_reload")
+            has_remote_hosts = len(self.hosts.list_hosts()) > 1
             built = coding_harness(
                 target.workspace,
                 provider=self.harness.engine.provider,
@@ -966,17 +970,18 @@ class ControlPlaneHub:
                 preloaded_skill_bodies=load_preloaded_skill_bodies(self._settings),
                 custom_system_prompt=self._settings.custom_system_prompt,
                 exec_policy=pol.default_exec_policy,
-                ask_tools=pol.ask_tools,
+                ask_tools=ask_tools,
                 deny_tools=pol.deny_tools,
                 redact_secrets=pol.redact_secrets,
                 media_retention_turns=pol.media_retention_turns,
                 process_manager=self.processes,
-                host_directory=self._host_directory,
+                host_directory=self._host_directory if has_remote_hosts else None,
                 subagent_registry=self.subagents,
                 child_event_listener=self._on_run_event,
                 on_child_started=self._on_child_started,
                 selfdev_manager=self._selfdev_manager_for(host_id, target.workspace),
-                on_selfdev_reload=self.request_supervised_reload,
+                self_dev_enabled=pol.self_dev_enabled,
+                on_selfdev_reload=self.request_supervised_reload if pol.self_dev_enabled else None,
             )
         if built.event_bus is not self.harness.event_bus:
             built.event_bus.add_listener(self._on_run_event)
@@ -1086,7 +1091,10 @@ class ControlPlaneHub:
     def _selfdev_manager_for(self, host_id: str, workspace: str) -> SelfDevManager | None:
         if host_id != "local":
             return None
-        key = str(Path(workspace).resolve())
+        resolved = Path(workspace).resolve()
+        if not (resolved / ".git").exists() and not any((p / ".git").exists() for p in resolved.parents):
+            return None
+        key = str(resolved)
         mgr = self._selfdev_managers.get(key)
         if mgr is None:
             mgr = SelfDevManager(key)

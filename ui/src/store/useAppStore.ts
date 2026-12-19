@@ -87,6 +87,8 @@ const DEFAULT_SETTINGS: SettingsView = {
     max_seconds: 0,
     context_window_tokens: 128000,
     media_retention_turns: 3,
+    self_dev_enabled: false,
+    self_dev_require_approval: true,
   },
 };
 

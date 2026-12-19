@@ -26,9 +26,10 @@ python -m nanotask codegen --out ui/src/generated/protocol.ts --check
 cd ui && npm run typecheck && npm test -- --run && npm run build
 ```
 
-## Safe Self-Iteration Workflow (Editing NanoTask While Running)
-When improving NanoTask itself from a live session:
-1. Create an isolated worktree via `selfdev_start(name=...)` so the running server is never broken in-place.
-2. Implement changes inside the returned worktree path and run `read_lints(paths=[...])` after edits.
-3. Run `selfdev_verify(worktree_id=..., run_canary=True)` to pass full tests, architecture gates, UI build, and an ephemeral Canary server health check.
-4. Review changes with `selfdev_diff(worktree_id=...)`, merge via `selfdev_apply(worktree_id=...)`, and hot-reload with `selfdev_reload()` (under `nanotask ui --supervised`, failed boots automatically roll back to `refs/nanotask/last-known-good`).
+## Safe Self-Iteration & Universal Worktree Workflow
+- **Any Git repository**: use unified `worktree(action="start|list|diff|verify|apply|discard", ...)` to develop and verify changes in isolation (supports `.nanotask/verify.json`, `verify_cmd`, or auto-detected `pytest`/`ruff`/`npm`/`cargo`/`go`).
+- **Editing NanoTask itself** (turn on **Settings → Policy → Enable NanoTask Self-Dev Tools**):
+  1. Create an isolated worktree via `worktree(action="start", name=...)` so the running server is never broken in-place.
+  2. Implement changes inside the returned worktree path and run `read_lints(paths=[...])` after edits.
+  3. Run `worktree(action="verify", worktree_id=..., run_canary=True)` to pass full tests, architecture gates, Windows+Linux mypy, codegen check, UI build, and an ephemeral Canary server health check.
+  4. Review changes with `worktree(action="diff", worktree_id=...)`, merge via `worktree(action="apply", worktree_id=...)`, and hot-reload with `selfdev_reload()` (under `nanotask ui --supervised`, failed boots automatically roll back to `refs/nanotask/last-known-good`).

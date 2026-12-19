@@ -161,7 +161,7 @@ async def test_selfdev_worktree_verify_apply_and_rollback_ref(tmp_path: Path) ->
         (wt.path / "app.py").read_text(encoding="utf-8") + "\n# extra comment\n",
         encoding="utf-8",
     )
-    with pytest.raises(RuntimeError, match="modified after selfdev_verify"):
+    with pytest.raises(RuntimeError, match="modified after verify"):
         await mgr.apply(wt.worktree_id)
 
     # Re-verify & apply -> merges cleanly and records rollback ref
@@ -173,6 +173,77 @@ async def test_selfdev_worktree_verify_apply_and_rollback_ref(tmp_path: Path) ->
     assert _git(repo, "rev-parse", LAST_KNOWN_GOOD_REF) == orig_head
     assert "def mul" in (repo / "app.py").read_text(encoding="utf-8")
     assert not wt.path.exists()
+
+
+async def test_worktree_custom_verify_json_and_restart_recovery(tmp_path: Path) -> None:
+    repo = tmp_path / "custom_repo"
+    _init_temp_git_repo(repo)
+    nt_dir = repo / ".nanotask"
+    nt_dir.mkdir()
+    (nt_dir / "verify.json").write_text(
+        json.dumps({"checks": [{"name": "smoke", "cmd": "python -c \"import app; assert app.add(2,3)==5\""}]}),
+        encoding="utf-8",
+    )
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-m", "add verify.json")
+
+    mgr1 = SelfDevManager(repo)
+    wt = await mgr1.start("custom-check")
+    assert wt.path.is_dir()
+
+    # Simulate server restart: fresh SelfDevManager recovers unmerged worktree from git!
+    mgr2 = SelfDevManager(repo)
+    recovered = mgr2.list_worktrees()
+    assert len(recovered) == 1
+    rec_id = recovered[0]["worktree_id"]
+
+    ver = await mgr2.verify(rec_id, self_dev_mode=False)
+    assert ver["ok"] is True
+    assert [c["name"] for c in ver["checks"]] == ["smoke"]
+    await mgr2.discard(rec_id)
+
+
+async def test_conditional_tool_mounting_and_opt_in_selfdev_toggle(tmp_path: Path) -> None:
+    non_git = tmp_path / "plain_folder"
+    non_git.mkdir()
+    git_ws = tmp_path / "git_folder"
+    _init_temp_git_repo(git_ws)
+
+    # 1. Non-Git, single-host workspace -> NO worktree, NO selfdev_reload, NO host_*
+    db1 = tmp_path / "db1.sqlite"
+    base1 = coding_harness(non_git, provider=ReplayProvider([]), store=SQLiteStore(db1))
+    hub1 = ControlPlaneHub(
+        harness=base1,
+        supervisor=RunSupervisor(),
+        hosts=HostRegistry([HostConfig(id="local", mode="local", workspace=str(non_git))], discover_ssh_config=False),
+    )
+    tools1 = set(hub1._harness_for_host("local").engine.tools.names())
+    assert {"read_lints", "todo_write"} <= tools1
+    assert "worktree" not in tools1
+    assert "selfdev_reload" not in tools1
+    assert "host_list" not in tools1
+
+    # 2. Git workspace with default self_dev_enabled=False -> gets unified `worktree`, NOT `selfdev_reload`
+    db2 = tmp_path / "db2.sqlite"
+    base2 = coding_harness(git_ws, provider=ReplayProvider([]), store=SQLiteStore(db2))
+    hub2 = ControlPlaneHub(
+        harness=base2,
+        supervisor=RunSupervisor(),
+        hosts=HostRegistry([HostConfig(id="local", mode="local", workspace=str(git_ws))], discover_ssh_config=False),
+    )
+    tools2 = set(hub2._harness_for_host("local").engine.tools.names())
+    assert "worktree" in tools2
+    assert "selfdev_reload" not in tools2
+    assert "selfdev_start" not in tools2
+
+    # 3. Turning ON self_dev_enabled via cmd.policy.update mounts `selfdev_reload`
+    await hub2.handle_command({
+        "type": "cmd.policy.update",
+        "payload": {"self_dev_enabled": True, "self_dev_require_approval": True},
+    })
+    tools3 = set(hub2._harness_for_host("local").engine.tools.names())
+    assert "worktree" in tools3
+    assert "selfdev_reload" in tools3
 
 
 async def test_selfdev_reload_endpoint_requires_supervisor(tmp_path: Path) -> None:

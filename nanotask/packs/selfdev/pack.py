@@ -1,4 +1,4 @@
-"""SelfDevPack: live diagnostics (read_lints), structured todo progress, isolated worktree self-dev, Canary verification & supervised reload."""
+"""SelfDevPack: universal everyday dev tools (read_lints, todo_write), unified Git worktree action tool, and opt-in NanoTask self-reload."""
 
 from __future__ import annotations
 
@@ -75,10 +75,10 @@ def _coerce_todo_items(raw: list[dict[str, Any]] | str) -> list[dict[str, str]]:
 
 
 class SelfDevPack:
-    """Self-iteration capability pack: diagnostics, structured plans, worktree isolation, Canary verification, and supervised reload."""
+    """Layered dev pack: always-on read_lints/todo_write + Git-only `worktree` tool + opt-in NanoTask `selfdev_reload`."""
 
     name = "selfdev"
-    version = "2.0.0"
+    version = "2.1.0"
     dependencies: tuple[str, ...] = ()
 
     def __init__(
@@ -87,17 +87,17 @@ class SelfDevPack:
         *,
         read_only: bool = False,
         manager: SelfDevManager | None = None,
+        self_dev_enabled: bool = False,
         on_reload: ReloadCallback | None = None,
     ) -> None:
         self.target = target
         self.read_only = read_only
         self.manager = manager
+        self.self_dev_enabled = self_dev_enabled
         self.on_reload = on_reload
 
     def register(self, registrar: PackRegistrar) -> None:
         target = self.target
-        manager = self.manager
-        on_reload = self.on_reload
 
         @tool(
             name="read_lints",
@@ -140,74 +140,14 @@ class SelfDevPack:
         registrar.add_tool(read_lints)
         registrar.add_tool(todo_write)
 
-        if self.read_only or manager is None:
+        if self.read_only:
             return
 
-        self._register_worktree_tools(registrar, manager, on_reload)
+        if self.manager is not None:
+            self._register_worktree_tool(registrar, self.manager, self.self_dev_enabled)
 
-    @staticmethod
-    def _register_worktree_tools(
-        registrar: PackRegistrar,
-        manager: SelfDevManager,
-        on_reload: ReloadCallback | None,
-    ) -> None:
-        @tool(
-            name="selfdev_start",
-            description="Create an isolated Git worktree & branch for safe self-iteration without touching the running process.",
-        )
-        async def selfdev_start(name: str, base_ref: str = "HEAD") -> str:
-            wt = await manager.start(name, base_ref=base_ref)
-            return json.dumps(wt.snapshot(), ensure_ascii=False, indent=2)
-
-        @tool(
-            name="selfdev_list",
-            description="List active isolated self-development Git worktrees and their verification status.",
-            read_only=True,
-        )
-        async def selfdev_list() -> str:
-            return json.dumps(manager.list_worktrees(), ensure_ascii=False, indent=2)
-
-        @tool(
-            name="selfdev_diff",
-            description="Inspect git status, diff stat, and unified diff for a self-development worktree.",
-            read_only=True,
-        )
-        async def selfdev_diff(worktree_id: str) -> str:
-            return json.dumps(await manager.diff(worktree_id), ensure_ascii=False, indent=2)
-
-        @tool(
-            name="selfdev_verify",
-            description="Run full verification gate inside a worktree: pytest (with architecture invariants), ruff, mypy, codegen check, UI build, and ephemeral Canary server boot.",
-            read_only=True,
-        )
-        async def selfdev_verify(worktree_id: str, run_canary: bool = True) -> str:
-            report = await manager.verify(worktree_id, run_canary=run_canary)
-            return json.dumps(report, ensure_ascii=False, indent=2)
-
-        @tool(
-            name="selfdev_apply",
-            description="Commit and merge a VERIFIED self-development worktree into the main branch after recording a last-known-good rollback ref.",
-        )
-        async def selfdev_apply(worktree_id: str, commit_message: str = "") -> str:
-            res = await manager.apply(worktree_id, commit_message=commit_message)
-            return json.dumps(res, ensure_ascii=False, indent=2)
-
-        @tool(
-            name="selfdev_discard",
-            description="Discard and remove an isolated self-development worktree and its temporary branch.",
-        )
-        async def selfdev_discard(worktree_id: str) -> str:
-            res = await manager.discard(worktree_id)
-            return json.dumps(res, ensure_ascii=False, indent=2)
-
-        registrar.add_tool(selfdev_start)
-        registrar.add_tool(selfdev_list)
-        registrar.add_tool(selfdev_diff)
-        registrar.add_tool(selfdev_verify)
-        registrar.add_tool(selfdev_apply)
-        registrar.add_tool(selfdev_discard)
-
-        if on_reload is not None:
+        if self.self_dev_enabled and self.on_reload is not None:
+            on_reload = self.on_reload
 
             @tool(
                 name="selfdev_reload",
@@ -218,3 +158,55 @@ class SelfDevPack:
                 return json.dumps(res, ensure_ascii=False)
 
             registrar.add_tool(selfdev_reload)
+
+    @staticmethod
+    def _register_worktree_tool(
+        registrar: PackRegistrar,
+        manager: SelfDevManager,
+        self_dev_enabled: bool,
+    ) -> None:
+        @tool(
+            name="worktree",
+            description=(
+                "Manage isolated Git worktrees for safe development, testing, and atomic merge. "
+                "Actions: 'start' (name, base_ref), 'list', 'diff' (worktree_id), "
+                "'verify' (worktree_id, verify_cmd, run_canary), 'apply' (worktree_id, commit_message), "
+                "'discard' (worktree_id)."
+            ),
+        )
+        async def worktree(
+            action: str,
+            name: str = "",
+            worktree_id: str = "",
+            base_ref: str = "HEAD",
+            verify_cmd: str = "",
+            run_canary: bool = True,
+            commit_message: str = "",
+        ) -> str:
+            act = action.strip().lower()
+            if act == "start":
+                wt = await manager.start(name or "change", base_ref=base_ref or "HEAD")
+                return json.dumps(wt.snapshot(), ensure_ascii=False, indent=2)
+            if act == "list":
+                return json.dumps(manager.list_worktrees(), ensure_ascii=False, indent=2)
+            if act == "diff":
+                return json.dumps(await manager.diff(worktree_id), ensure_ascii=False, indent=2)
+            if act == "verify":
+                report = await manager.verify(
+                    worktree_id,
+                    verify_cmd=verify_cmd,
+                    self_dev_mode=self_dev_enabled,
+                    run_canary=run_canary if self_dev_enabled else False,
+                )
+                return json.dumps(report, ensure_ascii=False, indent=2)
+            if act == "apply":
+                res = await manager.apply(worktree_id, commit_message=commit_message)
+                return json.dumps(res, ensure_ascii=False, indent=2)
+            if act == "discard":
+                res = await manager.discard(worktree_id)
+                return json.dumps(res, ensure_ascii=False, indent=2)
+            raise ValueError(
+                f"unsupported worktree action '{action}'; use start|list|diff|verify|apply|discard"
+            )
+
+        registrar.add_tool(worktree)

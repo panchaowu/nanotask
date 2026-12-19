@@ -63,6 +63,8 @@ export interface PolicySettingsView {
   max_seconds: number;
   context_window_tokens: number;
   media_retention_turns: number;
+  self_dev_enabled: boolean;
+  self_dev_require_approval: boolean;
 }
 
 export interface SettingsView {

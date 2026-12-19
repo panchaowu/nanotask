@@ -69,6 +69,8 @@ class PolicySettingsView(ProtocolModel):
     max_seconds: float = 0.0
     context_window_tokens: int = 128_000
     media_retention_turns: int = 3
+    self_dev_enabled: bool = False
+    self_dev_require_approval: bool = True
 
 
 class SettingsView(ProtocolModel):
@@ -329,6 +331,8 @@ export interface PolicySettingsView {
   max_seconds: number;
   context_window_tokens: number;
   media_retention_turns: number;
+  self_dev_enabled: boolean;
+  self_dev_require_approval: boolean;
 }
 
 export interface SettingsView {

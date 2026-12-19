@@ -1027,7 +1027,7 @@ export function App() {
               )}
             </button>
 
-            {isSupervised && (
+            {isSupervised && snapshot.settings.policy.self_dev_enabled && (
               <button
                 type="button"
                 disabled={reloadingSelf}

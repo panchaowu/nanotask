@@ -755,6 +755,47 @@ export function SettingsModal({
               Enable bidirectional secret & high-entropy token redaction
             </label>
 
+            <div className="space-y-2 rounded-xl border border-line bg-canvas p-3.5">
+              <div className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                NanoTask Self-Iteration Mode (Opt-In)
+              </div>
+              <label className="flex cursor-pointer items-start gap-2.5 text-sm text-ink">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={Boolean(policyDraft.self_dev_enabled)}
+                  onChange={(e) =>
+                    setPolicyDraft({ ...policyDraft, self_dev_enabled: e.target.checked })
+                  }
+                />
+                <span>
+                  <span className="font-medium">Enable NanoTask Self-Dev Tools</span>
+                  <span className="block text-xs text-ink-muted">
+                    Off by default. Turn on when developing NanoTask itself to load Canary boot
+                    verification, cross-platform mypy/codegen gates, and{" "}
+                    <code className="font-mono">selfdev_reload</code>. Universal{" "}
+                    <code className="font-mono">worktree</code> remains available in any Git repo.
+                  </span>
+                </span>
+              </label>
+
+              {policyDraft.self_dev_enabled && (
+                <label className="ml-6 flex cursor-pointer items-center gap-2 text-xs text-ink-secondary">
+                  <input
+                    type="checkbox"
+                    checked={policyDraft.self_dev_require_approval !== false}
+                    onChange={(e) =>
+                      setPolicyDraft({
+                        ...policyDraft,
+                        self_dev_require_approval: e.target.checked,
+                      })
+                    }
+                  />
+                  Require human approval before executing supervised hot-reload
+                </label>
+              )}
+            </div>
+
             <div className="flex justify-end gap-2 border-t border-line pt-3">
               <button
                 type="button"
