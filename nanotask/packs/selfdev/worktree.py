@@ -421,6 +421,10 @@ class SelfDevManager:
         if wt is None:
             return {"ok": False, "error": f"unknown worktree_id: {worktree_id}"}
         if wt.path.exists():
+            linked_nm = wt.path / "ui" / "node_modules"
+            if linked_nm.is_symlink():
+                with contextlib.suppress(OSError):
+                    linked_nm.unlink()
             await run_command(
                 ["git", "worktree", "remove", "--force", str(wt.path)],
                 cwd=self.repo_root,
