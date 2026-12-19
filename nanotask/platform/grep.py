@@ -39,24 +39,28 @@ def _render(hits: list[str], cap: int) -> str:
     return "\n".join(hits) or "(no matches)"
 
 
-async def _grep_root(target: ExecutionTarget, root: str) -> str:
+async def _grep_root(target: ExecutionTarget, root: str) -> tuple[str, bool]:
     if isinstance(target, LocalTarget):
+        if _excluded(target.sandbox.normalize_path(root).as_posix(), (".git",)):
+            raise SandboxViolationError("grep inside .git is forbidden")
         resolved = target.sandbox.resolve(root, must_exist=True)
         if not resolved.is_relative_to(target.sandbox.root):
             raise SandboxViolationError(f"grep root escapes workspace: {root}")
-        if not resolved.is_dir():
-            raise NotADirectoryError(root)
         root = resolved.relative_to(target.sandbox.root).as_posix()
+        is_file, is_dir = resolved.is_file(), resolved.is_dir()
     elif isinstance(target, SSHTarget):
         remote = PurePosixPath(await target.validate_workspace_path(root))
         root = remote.relative_to(target.workspace).as_posix()
-        if not (await target.stat(root)).is_dir:
-            raise NotADirectoryError(root)
-    elif not (await target.stat(root)).is_dir:
-        raise NotADirectoryError(root)
-    if any(part.casefold() == ".git" for part in PurePosixPath(root).parts):
+        st = await target.stat(root)
+        is_file, is_dir = st.is_file, st.is_dir
+    else:
+        st = await target.stat(root)
+        is_file, is_dir = st.is_file, st.is_dir
+    if _excluded(root, (".git",)):
         raise SandboxViolationError("grep inside .git is forbidden")
-    return root
+    if not (is_file or is_dir):
+        raise ValueError(f"grep target is not a regular file or directory: {root}")
+    return root, is_file
 
 
 async def _ripgrep(
@@ -107,8 +111,12 @@ def _local_paths(base: Path, glob_pattern: str, exclusions: tuple[str, ...]) -> 
 
 
 async def _fallback_paths(
-    target: ExecutionTarget, glob_pattern: str, root: str, cancel: CancellationToken | None,
+    target: ExecutionTarget, glob_pattern: str, root: str, cancel: CancellationToken | None, *, single_file: bool,
 ) -> AsyncIterator[str]:
+    if single_file:
+        if _matches_glob(PurePosixPath(root).name, glob_pattern):
+            yield root
+        return
     exclusions = _exclusions(root)
     if isinstance(target, LocalTarget):
         for rel in await asyncio.to_thread(_local_paths, target.sandbox.root / root, glob_pattern, exclusions):
@@ -149,10 +157,10 @@ def _matches_glob(path: str, pattern: str) -> bool:
 
 async def _python_grep(
     target: ExecutionTarget, regex: re.Pattern[str], glob_pattern: str, cap: int, root: str,
-    cancel: CancellationToken | None,
+    cancel: CancellationToken | None, *, single_file: bool,
 ) -> list[str]:
     hits: list[str] = []
-    async for path in _fallback_paths(target, glob_pattern, root, cancel):
+    async for path in _fallback_paths(target, glob_pattern, root, cancel, single_file=single_file):
         if cancel is not None:
             cancel.raise_if_cancelled()
         try:
@@ -185,8 +193,10 @@ async def grep_target(
         raise ValueError("grep arguments must not contain NUL")
     if cancel is not None:
         cancel.raise_if_cancelled()
-    root = await _grep_root(target, root)
-    hits = await _ripgrep(target, pattern, glob_pattern, max_matches, root, cancel)
+    root, single_file = await _grep_root(target, root)
+    hits = None if single_file else await _ripgrep(target, pattern, glob_pattern, max_matches, root, cancel)
     if hits is None:
-        hits = await _python_grep(target, re.compile(pattern), glob_pattern, max_matches, root, cancel)
+        hits = await _python_grep(
+            target, re.compile(pattern), glob_pattern, max_matches, root, cancel, single_file=single_file,
+        )
     return _render(hits, max_matches)

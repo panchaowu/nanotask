@@ -1,5 +1,7 @@
 """Context instrumentation must produce identical live and replayed meters."""
 
+from pathlib import Path
+
 from nanotask.app import HarnessBuilder
 from nanotask.core import (
     EventKind,
@@ -10,9 +12,11 @@ from nanotask.core import (
     RunState,
     TokenUsage,
     ToolCall,
+    ToolResult,
 )
 from nanotask.packs.context import CacheFirstContextAssembler, ContextPack
 from nanotask.server.projection import UIProjection
+from nanotask.storage import SQLiteStore
 
 
 async def test_context_tools_project_live_and_replay() -> None:
@@ -53,6 +57,58 @@ async def test_context_tools_project_live_and_replay() -> None:
     replay = UIProjection().apply_events(await harness.store.list_events("r"))
     assert replay.runs["r"].context == run.context
     assert replay.runs["r"].mission == run.mission
+
+
+async def test_read_only_nudge_changes_ephemeral_tail_only() -> None:
+    assembler = CacheFirstContextAssembler()
+    state = RunState(run_id="r", thread_id="t", turn=29, system_prompt="rules",
+                     messages=[Message.user("prior evidence")], metadata={"read_only": True})
+    early = await assembler.build(state, [])
+    state.turn += 1
+    late = await assembler.build(state, [])
+    assert late.system_prompt == early.system_prompt == "rules"
+    assert late.messages == early.messages == state.messages
+    assert not early.ephemeral_tail
+    assert "file paths and line-number evidence" in late.ephemeral_tail[-1]
+    assert "mission_update(add_discoveries=...)" in late.ephemeral_tail[-1]
+    state.metadata["read_only"] = False
+    assert not (await assembler.build(state, [])).ephemeral_tail
+
+
+async def test_l2_releases_a_batch_to_the_low_watermark() -> None:
+    assembler = CacheFirstContextAssembler(context_window_tokens=128_000)
+    results = [Message.tool(ToolResult.ok("x" * 10_000), turn=i) for i in range(1, 11)]
+    recent = Message.tool(ToolResult.ok("y" * 10_000), turn=11)
+    assistant = Message.assistant("evidence", turn=11)
+    state = RunState(run_id="r", thread_id="t", turn=11, last_input_tokens=81_100,
+                     messages=[*results, assistant, recent])
+    context = await assembler.build(state, [])
+    assert context.manifest["l2_cleared"] == 8
+    assert 46 <= context.manifest["occupancy_pct"] <= 48
+    assert state.messages[8:] == [*results[8:], assistant, recent]
+    state.last_input_tokens = context.manifest["estimated_tokens"]
+    state.turn += 1
+    assert (await assembler.build(state, [])).manifest["l2_cleared"] == 0
+
+
+async def test_ui_bounds_tool_output_without_truncating_stored_events(tmp_path: Path) -> None:
+    store = SQLiteStore(tmp_path / "events.sqlite")
+    try:
+        live = UIProjection()
+        output = "界" * 40_000
+        started = await store.append_event("r", EventKind.TOOL_STARTED, {"call_id": "c", "tool": "read"})
+        event = await store.append_event("r", EventKind.TOOL_COMPLETED, {
+            "call_id": "c", "tool": "read", "output": output,
+        })
+        run = live.apply_events([started, event]).runs["r"]
+        assert len(run.timeline[-1].output) == 32_768
+        assert run.timeline[-1].output.endswith("... [truncated in live UI state; full output stored in run events]")
+        assert run.tool_calls[-1].output == run.timeline[-1].output
+        events = await store.list_events("r")
+        assert events[-1].payload["output"] == event.payload["output"] == output
+        assert UIProjection().apply_events(events).runs["r"] == run
+    finally:
+        store.close()
 
 
 async def test_automatic_compaction_counts_changes_not_attempts() -> None:

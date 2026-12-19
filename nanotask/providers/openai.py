@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Literal
 
@@ -22,6 +23,11 @@ from nanotask.core.types import (
 )
 from nanotask.providers.base import ProviderCapabilities, ProviderError, encode_image_part
 from nanotask.providers.transport import HTTPTransport
+
+
+def infer_api_surface(model: str) -> Literal["responses", "chat"]:
+    name = model.strip().lower().rsplit("/", 1)[-1]
+    return "responses" if re.match(r"(?:gpt|o[134]|codex)(?:[-_.]|$)", name) else "chat"
 
 
 class OpenAIProvider:
@@ -101,9 +107,14 @@ class OpenAIProvider:
         cancel: CancellationToken | None = None,
     ) -> ProviderResponse:
         if self.api_surface == "responses":
-            return await self._complete_responses(
-                system_prompt, messages, tools, ephemeral_tail, cache_key, on_delta, cancel
-            )
+            try:
+                return await self._complete_responses(
+                    system_prompt, messages, tools, ephemeral_tail, cache_key, on_delta, cancel
+                )
+            except ProviderError as exc:
+                if exc.status_code not in {404, 405, 501}:
+                    raise
+                self.api_surface = "chat"
         return await self._complete_chat(
             system_prompt, messages, tools, ephemeral_tail, cache_key, on_delta, cancel
         )
@@ -240,14 +251,15 @@ def _build_responses_payload(
     reasoning: dict[str, Any] = {"effort": _wire_reasoning_effort(reasoning_effort)}
     if reasoning_effort != "off":
         reasoning["summary"] = "detailed"
+    inputs = _encode_responses_input(messages, ephemeral_tail)
+    if system_prompt:
+        inputs.insert(0, {"type": "message", "role": "developer", "content": system_prompt})
     payload: dict[str, Any] = {
         "model": model,
         "stream": True,
-        "input": _encode_responses_input(messages, ephemeral_tail),
+        "input": inputs,
         "reasoning": reasoning,
     }
-    if system_prompt:
-        payload["instructions"] = system_prompt
     if cache_key:
         payload["prompt_cache_key"] = cache_key
     if tools:

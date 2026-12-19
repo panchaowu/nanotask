@@ -200,6 +200,10 @@ def _make_subagent_pack(
             run_id=req.child_run_id,
             thread_id=req.thread_id or None,
             cancel=req.cancel,
+            metadata={
+                "host_id": child_host_id, "workspace": child_target.workspace, "role": req.role.name,
+                "background": req.background, "read_only": not req.role.can_write,
+            },
         )
         handle.state.parent_run_id = req.parent_run_id
         handle.state.pack_data["subagent_depth"] = req.depth

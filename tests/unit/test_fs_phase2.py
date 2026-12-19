@@ -144,6 +144,30 @@ async def test_grep_root_glob_and_cap(tmp_path: Path, monkeypatch: pytest.Monkey
         await grep_target(target, "a", max_matches=0)
 
 
+async def test_search_tools_accept_path_and_grep_accepts_single_file(tmp_path: Path) -> None:
+    sub = tmp_path / "sub"
+    sub.mkdir()
+    file = sub / "a.txt"
+    file.write_text("no\nneedle\n", encoding="utf-8")
+    git = sub / ".git"
+    git.mkdir()
+    (git / "config").write_text("needle", encoding="utf-8")
+    target = LocalTarget(tmp_path)
+    assert await grep_target(target, "needle", root=str(file)) == "sub/a.txt:2:needle"
+    with pytest.raises(SandboxViolationError, match=r"\.git"):
+        await grep_target(target, "needle", root=str(git / "config"))
+
+    registrar = _Registrar()
+    FsPack(target).register(registrar)  # type: ignore[arg-type]
+    grep = registrar.registry.get("grep")
+    glob = registrar.registry.get("glob")
+    assert grep is not None and glob is not None
+    state = RunState()
+    ctx = ToolContext(state.run_id, 1, "c", CancellationToken(), state)
+    assert (await grep.execute({"pattern": "needle", "root": "missing", "path": "sub/a.txt"}, ctx)).plain_text() == "sub/a.txt:2:needle"
+    assert (await glob.execute({"pattern": "*.txt", "root": "missing", "path": "sub"}, ctx)).plain_text() == "sub/a.txt"
+
+
 async def test_grep_does_not_search_outside_workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     workspace = tmp_path / "workspace"
     workspace.mkdir()

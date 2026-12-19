@@ -17,6 +17,7 @@ from nanotask.core import (
     ToolCall,
 )
 from nanotask.packs.context import MissionLedger, semantic_compact_with_provider
+from nanotask.packs.context.mission import apply_mission_update
 from nanotask.packs.guardrails import AntiThrashHook
 from nanotask.server import ControlPlaneHub
 from nanotask.storage import SQLiteStore
@@ -104,6 +105,19 @@ async def test_mission_update_phase_fold_and_archive_recall(tmp_path: Path) -> N
     search_out = json.loads(search_tc.output)
     assert len(search_out["hits"]) >= 1
     assert "UNIQUE_EXPLORE_MARKER_77" in search_out["hits"][0]["snippet"]
+
+
+def test_mission_shorthand_phase_state_labels() -> None:
+    ledger = MissionLedger()
+    apply_mission_update(ledger, phases=[
+        "1. Repo map + tech stack [done]", "[in progress] Phase 2", "[ACTIVE] Review",
+        "Verify [in_progress]", "Deploy [completed]", "[skipped] Optional", "Later [planned]", "No tag",
+    ])
+    assert [(p.title, p.status) for p in ledger.phases] == [
+        ("1. Repo map + tech stack", "completed"), ("Phase 2", "in_progress"), ("Review", "in_progress"),
+        ("Verify", "in_progress"), ("Deploy", "completed"), ("Optional", "skipped"),
+        ("Later", "planned"), ("No tag", "planned"),
+    ]
 
 
 async def test_active_model_semantic_compaction_enriches_mission_ledger(tmp_path: Path) -> None:

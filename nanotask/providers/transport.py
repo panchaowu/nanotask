@@ -247,7 +247,7 @@ class HTTPTransport:
             raise ProviderError(
                 f"HTTP {status_code}: {readable}", status_code=status_code, retryable=False
             )
-        if status_code >= 500:
+        if status_code >= 500 and status_code != 501:
             raise ProviderTransportError(
                 f"HTTP {status_code}: {readable}", status_code=status_code, retryable=True
             )

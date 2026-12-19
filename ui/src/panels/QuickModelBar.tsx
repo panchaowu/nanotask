@@ -18,7 +18,7 @@ interface Props {
   windowTokens: number;
   occupancy?: number;
   placement: "above" | "below";
-  onProvider: (payload: { model?: string; reasoning_effort?: ReasoningEffort; refresh_models?: boolean }) => void;
+  onProvider: (payload: { model?: string; reasoning_effort?: ReasoningEffort; api_surface?: ProviderSettingsView["api_surface"]; refresh_models?: boolean }) => void;
   onWindow: (n: number) => void;
 }
 
@@ -75,6 +75,12 @@ export function QuickModelBar({ provider, windowTokens, occupancy, placement, on
           <div className="font-medium text-ink-secondary">Reasoning Effort</div>
           <div className="flex flex-wrap gap-1">
             {efforts.map((effort) => <button key={effort} type="button" className={chip} aria-pressed={provider.reasoning_effort === effort} onClick={() => onProvider({ reasoning_effort: effort })}>{effort}</button>)}
+          </div>
+        </div>
+        <div className="space-y-1 border-t border-line pt-2" role="group" aria-label="API Surface">
+          <div className="font-medium text-ink-secondary">API Surface</div>
+          <div className="flex gap-1">
+            {(["responses", "chat"] as const).map((surface) => <button key={surface} type="button" className={chip} aria-pressed={provider.api_surface === surface} onClick={() => onProvider({ api_surface: surface })}>{surface}</button>)}
           </div>
         </div>
       </> : <>

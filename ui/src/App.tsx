@@ -564,6 +564,7 @@ export function App() {
     if (panel === "changes") {
       return (
         <DiffAuditPanel
+          key={`${snapshot.active_host_id}:${activeHostObj?.workspace ?? ""}`}
           hostId={snapshot.active_host_id}
           token={token}
           refreshNonce={workspaceRefreshNonce}

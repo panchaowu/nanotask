@@ -475,14 +475,14 @@ def _apply_tool_started(run: RunView, p: dict[str, Any], timestamp: str) -> None
     )
 
 
-_MAX_UI_TOOL_OUTPUT_CHARS = 8_000
+_MAX_UI_TOOL_OUTPUT_CHARS = 32_768
+_UI_TRUNCATION_NOTE = "\n... [truncated in live UI state; full output stored in run events]"
 
 
 def _bound_ui_output(text: str) -> str:
     if len(text) <= _MAX_UI_TOOL_OUTPUT_CHARS:
         return text
-    omitted = len(text) - _MAX_UI_TOOL_OUTPUT_CHARS
-    return f"{text[:_MAX_UI_TOOL_OUTPUT_CHARS]}\n... [{omitted} chars omitted in UI snapshot; full log saved]"
+    return text[:_MAX_UI_TOOL_OUTPUT_CHARS - len(_UI_TRUNCATION_NOTE)] + _UI_TRUNCATION_NOTE
 
 
 def _apply_tool_completed(run: RunView, event: RunEvent, p: dict[str, Any]) -> None:

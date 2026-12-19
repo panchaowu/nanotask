@@ -4,8 +4,10 @@ import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock
 
+import pytest
+
 from nanotask import HarnessBuilder, ProviderResponse, ReplayProvider, tool
-from nanotask.app import coding_harness
+from nanotask.app import HostConfig, HostRegistry, coding_harness
 from nanotask.core import EventKind
 from nanotask.providers import OpenAIProvider
 from nanotask.server import ControlPlaneHub
@@ -30,6 +32,15 @@ async def test_quick_settings_preserve_auth_and_skip_cached_probe(tmp_path: Path
         assert provider.configured_key == "test-fixture-token"
         assert settings.available_models == ["fast", "deep"]
         probe.assert_not_awaited()
+        for model in ("deepseek-v3", "glm-5", "kimi-k2", "qwen3", "MiniMax-M2", "grok-4", "hy-2",
+                      "hunyuan", "MiMo-v2", "step-3", "claude-sonnet", "gemini-3"):
+            await hub.handle_command(cmd("cmd.settings.update", model=model))
+            assert provider.api_surface == settings.api_surface == "chat"
+        for model in ("openai/GPT-5", "o1", "o3-mini", "o4-mini", "codex-mini-latest"):
+            await hub.handle_command(cmd("cmd.settings.update", model=model))
+            assert provider.api_surface == settings.api_surface == "responses"
+        await hub.handle_command(cmd("cmd.settings.update", model="gpt-4.1", api_surface="chat"))
+        assert provider.api_surface == settings.api_surface == "chat"
         await hub.handle_command(cmd("cmd.settings.update", refresh_models=True))
         probe.assert_awaited_once_with(broadcast=False)
     finally:
@@ -38,7 +49,7 @@ async def test_quick_settings_preserve_auth_and_skip_cached_probe(tmp_path: Path
 
 async def test_window_update_reaches_running_engine_and_projection(tmp_path: Path) -> None:
     harness = coding_harness(tmp_path, provider=ReplayProvider([ProviderResponse(text="done")]))
-    hub = ControlPlaneHub(harness=harness, harness_factory=lambda _: harness)
+    hub = ControlPlaneHub(harness=harness, harness_factory=lambda _host, _workspace, _read_only: harness)
     try:
         started = await hub.handle_command(cmd("cmd.run.start", prompt="test"))
         handle = hub.supervisor.get(started["run_id"])
@@ -54,12 +65,64 @@ async def test_window_update_reaches_running_engine_and_projection(tmp_path: Pat
         await hub.close()
 
 
+async def test_thread_workspace_and_checkpoint_survive_repo_switch(tmp_path: Path) -> None:
+    a, b = tmp_path / "repo-a", tmp_path / "repo-b"
+    for path in (a, b):
+        path.mkdir()
+    database = tmp_path / "sessions.sqlite"
+
+    def make_hub(root: Path, provider: ReplayProvider, store: SQLiteStore) -> ControlPlaneHub:
+        hosts = HostRegistry([HostConfig(id="local", workspace=str(root))], discover_ssh_config=False)
+        return ControlPlaneHub(harness=coding_harness(root, provider=provider, store=store), hosts=hosts)
+
+    store = SQLiteStore(database)
+    hub = make_hub(a, ReplayProvider([]), store)
+    try:
+        ta = (await hub.handle_command(cmd("cmd.thread.create")))["thread_id"]
+        started = await hub.handle_command(cmd("cmd.run.start", thread_id=ta, prompt="A", read_only=True))
+        rid = started["run_id"]
+        run = hub.supervisor.get(rid)
+        assert run is not None and run.state.metadata["read_only"] is True
+        with pytest.raises(Exception, match="exhausted"):
+            await run.wait()
+        tb = (await hub.handle_command(cmd("cmd.thread.create")))["thread_id"]
+        await hub.handle_command(cmd("cmd.host.configure", workspace=str(b)))
+        await hub.handle_command(cmd("cmd.thread.select", thread_id=ta))
+        assert hub.hosts.get_config("local").workspace == str(a)
+        await hub.handle_command(cmd("cmd.thread.select", thread_id=tb))
+        assert hub.hosts.get_config("local").workspace == str(b)
+    finally:
+        await hub.close()
+        store.close()
+
+    store = SQLiteStore(database)
+    hub = make_hub(b, ReplayProvider([ProviderResponse(text="resumed A"), ProviderResponse(text="ran B")]), store)
+    try:
+        await hub.hydrate_from_store()
+        snap = hub.projection.snapshot
+        assert (snap.threads[ta].workspace, snap.threads[tb].workspace) == (str(a), str(b))
+        await hub.handle_command(cmd("cmd.thread.select", thread_id=tb))
+        await hub.handle_command(cmd("cmd.run.resume", run_id=rid))
+        resumed = hub.supervisor.get(rid)
+        assert resumed is not None and resumed.state.metadata["read_only"] is True
+        assert (await resumed.wait()).final_text == "resumed A"
+        assert hub.hosts.get_config("local").workspace == str(a)
+        result = await hub.handle_command(cmd("cmd.run.start", thread_id=tb, prompt="B"))
+        second = hub.supervisor.get(result["run_id"])
+        assert second is not None and (await second.wait()).final_text == "ran B"
+        assert snap.runs[second.run_id].workspace == str(b)
+        assert hub.hosts.get_config("local").workspace == str(b)
+    finally:
+        await hub.close()
+        store.close()
+
+
 async def test_fork_and_pins_survive_hydration(tmp_path: Path) -> None:
     store = SQLiteStore(tmp_path / "continuity.sqlite3")
     harness = HarnessBuilder().with_store(store).with_provider(ReplayProvider([
         ProviderResponse(text="first result"), ProviderResponse(text="second result"),
     ])).build()
-    hub = ControlPlaneHub(harness=harness, harness_factory=lambda _: harness)
+    hub = ControlPlaneHub(harness=harness, harness_factory=lambda _host, _workspace, _read_only: harness)
     first = await hub.handle_command(cmd("cmd.run.start", prompt="first", host_id="remote"))
     handle = hub.supervisor.get(first["run_id"])
     assert handle is not None
@@ -70,7 +133,7 @@ async def test_fork_and_pins_survive_hydration(tmp_path: Path) -> None:
     fork = await hub.handle_command(cmd("cmd.run.fork", run_id=first["run_id"]))
     await hub.close()
 
-    hub = ControlPlaneHub(harness=harness, harness_factory=lambda _: harness)
+    hub = ControlPlaneHub(harness=harness, harness_factory=lambda _host, _workspace, _read_only: harness)
     try:
         await hub.hydrate_from_store()
         assert hub.projection.snapshot.runs[first["run_id"]].host_id == "remote"
@@ -108,7 +171,7 @@ async def test_reload_drains_through_durable_finish(tmp_path: Path) -> None:
         ProviderResponse(tool_calls=(ToolCall("reload", "ask_reload"),)),
         ProviderResponse(text="complete summary"),
     ])).build()
-    hub = ControlPlaneHub(harness=harness, harness_factory=lambda _: harness)
+    hub = ControlPlaneHub(harness=harness, harness_factory=lambda _host, _workspace, _read_only: harness)
     hub.set_reload_trigger(reloaded.set)
     try:
         started = await hub.handle_command(cmd("cmd.run.start", prompt="upgrade"))

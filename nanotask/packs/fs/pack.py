@@ -66,17 +66,17 @@ class FsPack:
                 f"{'d' if e.is_dir else 'f'} {e.size:>8d} {e.path}" for e in entries
             ) or "(empty directory)"
 
-        @tool(name="glob", description="Find files matching a glob pattern inside the workspace.", read_only=True, idempotent=True)
-        async def glob_files(pattern: str, root: str = ".", host: str = "", ctx: ToolContext | None = None) -> str:
-            matches = await self._target(host, ctx).glob(pattern, root=root)
+        @tool(name="glob", description="Find files matching a glob pattern inside the workspace; path overrides root.", read_only=True, idempotent=True)
+        async def glob_files(pattern: str, root: str = ".", host: str = "", path: str = "", ctx: ToolContext | None = None) -> str:
+            matches = await self._target(host, ctx).glob(pattern, root=path or root)
             return "\n".join(matches[:500]) or "(no matches)"
 
-        @tool(name="grep", description="Search regex pattern across text files in the workspace.", read_only=True, idempotent=True)
+        @tool(name="grep", description="Search a regex in a file or directory inside the workspace; path overrides root.", read_only=True, idempotent=True)
         async def grep_files(
             pattern: str, glob_pattern: str = "*", max_matches: int = 100, root: str = ".",
-            host: str = "", ctx: ToolContext | None = None,
+            host: str = "", path: str = "", ctx: ToolContext | None = None,
         ) -> str:
-            return await grep_target(self._target(host, ctx), pattern, glob_pattern, max_matches, root=root, cancel=ctx.cancel if ctx else None)
+            return await grep_target(self._target(host, ctx), pattern, glob_pattern, max_matches, root=path or root, cancel=ctx.cancel if ctx else None)
 
         @tool(name="view_image", description="View a PNG, JPEG, GIF, or WebP file up to 10 MiB, optionally on a configured host.", read_only=True)
         async def view_image(path: str, host: str = "", ctx: ToolContext | None = None) -> ToolResult:

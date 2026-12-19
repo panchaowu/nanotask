@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -106,13 +107,15 @@ class MissionLedger:
 
 
 def _norm_phase_status(val: Any) -> str:
-    s = str(val or "planned").strip().lower()
+    s = str(val or "planned").strip().lower().replace(" ", "_")
     if s in {"planned", "in_progress", "completed", "skipped"}:
         return s
     if s in {"pending", "todo"}:
         return "planned"
     if s in {"done", "finished"}:
         return "completed"
+    if s == "active":
+        return "in_progress"
     return "planned"
 
 
@@ -132,6 +135,11 @@ def _parse_json_or_list(raw: Any) -> list[Any]:
     return []
 
 
+_PHASE_TAG = re.compile(
+    r"\[\s*(done|completed|in[ _]progress|active|skipped|planned)\s*\]", re.IGNORECASE,
+)
+
+
 def _parse_phases(phases: Any) -> list[MissionPhase]:
     parsed: list[MissionPhase] = []
     for idx, item in enumerate(_parse_json_or_list(phases)[:30], start=1):
@@ -146,7 +154,12 @@ def _parse_phases(phases: Any) -> list[MissionPhase]:
                 )
             )
         elif isinstance(item, str) and item.strip():
-            parsed.append(MissionPhase(id=f"p{idx}", title=item.strip()))
+            tag = _PHASE_TAG.search(item)
+            title = " ".join(_PHASE_TAG.sub("", item).split())
+            if title:
+                parsed.append(MissionPhase(
+                    id=f"p{idx}", title=title, status=_norm_phase_status(tag.group(1) if tag else None),
+                ))
     return parsed
 
 

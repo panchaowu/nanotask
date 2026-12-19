@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -74,13 +75,15 @@ class CacheFirstContextAssembler:
 
         # Step 3 (L2): Block observation clearing at soft threshold
         if occupancy >= self.soft_clear_ratio and occupancy < self.hard_handoff_ratio:
-            updated, l2_cleared, _ = clear_old_tool_observations(
+            target_release_chars = max(24_000, math.ceil((estimated_tokens - 0.48 * self.context_window_tokens) * 3.5))
+            updated, l2_cleared, released = clear_old_tool_observations(
                 state.messages,
                 keep_recent_turns=self.tail_turns,
+                target_release_chars=target_release_chars,
             )
             if l2_cleared > 0:
                 state.messages = updated
-                estimated_tokens = self._estimate_occupancy_tokens(state, force_recount=True)
+                estimated_tokens = max(0, estimated_tokens - int(released / 3.5))
                 occupancy = estimated_tokens / max(1, self.context_window_tokens)
 
         # Step 4 (L3): Active-model semantic compaction (with deterministic fallback) at hard threshold
@@ -128,6 +131,12 @@ class CacheFirstContextAssembler:
         if state.pinned_facts:
             ephemeral_tail.append(
                 "[Pinned Facts]\n" + "\n".join(f"- {fact}" for fact in state.pinned_facts)
+            )
+        if state.metadata.get("read_only") and state.turn >= 30:
+            ephemeral_tail.append(
+                "[Read-only task] Before folding a phase, record key file paths and line-number evidence in "
+                "mission_update(add_discoveries=...). Avoid rereading the same files; once the core evidence is "
+                "sufficient, give the complete conclusion rather than continuing to explore."
             )
 
         manifest = {

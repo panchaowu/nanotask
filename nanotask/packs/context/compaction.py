@@ -29,7 +29,7 @@ def clear_old_tool_observations(
     min_chars: int = 1_000,
     target_release_chars: int = 24_000,
 ) -> tuple[list[Message], int, int]:
-    """L2: Clear large older tool_result bodies in one block while NEVER mutating assistant tool_calls."""
+    """L2: Clear whole older observations until the net character release target is met or candidates run out."""
     max_turn = max((m.turn for m in messages), default=0)
     cutoff = max_turn - keep_recent_turns
     released = 0

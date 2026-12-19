@@ -91,15 +91,43 @@ async def test_openai_responses_streaming_multimodal_and_usage(tmp_path: Path) -
     assert resp.tool_calls[0].arguments == {"x": 42}
     assert resp.usage.input_tokens == 500
     assert resp.usage.cached_tokens == 400
-    assert captured_body["instructions"] == "sys prompt"
+    assert "instructions" not in captured_body
     raw_input = captured_body["input"]
     assert isinstance(raw_input, list)
+    assert raw_input[0] == {"type": "message", "role": "developer", "content": "sys prompt"}
     assert any(
         isinstance(c, dict) and c.get("type") == "input_image"
         for item in raw_input
         if isinstance(item, dict) and isinstance(item.get("content"), list)
         for c in item["content"]
     )
+
+
+@pytest.mark.parametrize("status", [404, 405, 501, 401])
+async def test_responses_fallback_only_for_missing_endpoint(status: int) -> None:
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if request.url.path.endswith("/responses"):
+            return httpx.Response(status, json={"error": {"message": "unavailable"}})
+        body = json.loads(request.content)
+        assert body["messages"][0] == {"role": "system", "content": "workspace rules"}
+        return httpx.Response(200, stream=_AsyncBytesStream([
+            b'data: {"choices":[{"delta":{"content":"ok"}}]}\n\n',
+        ]))
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        provider = OpenAIProvider(base_url="https://mock.local/v1", api_surface="responses", client=client)
+        if status == 401:
+            with pytest.raises(Exception, match="401"):
+                await provider.complete("workspace rules", [], [])
+            assert provider.api_surface == "responses" and paths == ["/v1/responses"]
+        else:
+            for _ in range(2):
+                assert (await provider.complete("workspace rules", [], [])).text == "ok"
+            assert provider.api_surface == "chat"
+            assert paths == ["/v1/responses", "/v1/chat/completions", "/v1/chat/completions"]
 
 
 async def test_openai_chat_completions_streaming() -> None:

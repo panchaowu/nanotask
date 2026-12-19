@@ -141,6 +141,10 @@ describe("NanoTask V2 Full WebUI (Offline Fixture Replay + Tabs + Settings + Aut
       expect(wsSend).toHaveBeenCalledWith({ type: "cmd.settings.update", payload: { refresh_models: true } });
       fireEvent.click(screen.getByRole("button", { name: "high" }));
       expect(wsSend).toHaveBeenCalledWith({ type: "cmd.settings.update", payload: { reasoning_effort: "high" } });
+      const surfaces = within(screen.getByRole("group", { name: "API Surface" }));
+      expect(surfaces.getByRole("button", { name: "responses" })).toHaveAttribute("aria-pressed", "true");
+      fireEvent.click(surfaces.getByRole("button", { name: "chat" }));
+      expect(wsSend).toHaveBeenCalledWith({ type: "cmd.settings.update", payload: { api_surface: "chat" } });
       fireEvent.change(screen.getByRole("textbox", { name: "Search or enter model" }), { target: { value: "deep" } });
       expect(screen.queryByRole("button", { name: "example-fast" })).not.toBeInTheDocument();
       fireEvent.click(screen.getByRole("button", { name: "example-deep" }));
@@ -243,6 +247,36 @@ describe("NanoTask V2 Full WebUI (Offline Fixture Replay + Tabs + Settings + Aut
       expect(await reopened.findByRole("button", { name: "project" })).toHaveAttribute("aria-current", "location");
     } finally {
       wsSend.mockRestore();
+      fetchMock.mockRestore();
+    }
+  });
+
+  it("refreshes the file tree and Git changes when the thread switches workspaces on the same host", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
+      const workspace = useAppStore.getState().snapshot.hosts[0].workspace;
+      const name = workspace === "/repo-b" ? "branch-b" : "branch-a";
+      return String(url).startsWith("/api/workspace/changes?")
+        ? Response.json({ is_git_repo: true, branch: name, files: [] })
+        : Response.json({ entries: [] });
+    });
+    try {
+      render(<App />);
+      fireEvent.click(screen.getByRole("button", { name: /^changes$/i }));
+      expect(await screen.findByText("branch-a")).toBeInTheDocument();
+      const treeRequests = () => fetchMock.mock.calls.filter(([url]) => String(url).startsWith("/api/workspace/tree?")).length;
+      const previous = treeRequests();
+      const { snapshot } = useAppStore.getState();
+      act(() => useAppStore.getState().applyServerMessage({
+        type: "state.snapshot", seq: snapshot.seq + 1,
+        payload: {
+          ...snapshot, seq: snapshot.seq + 1, active_thread_id: "thread-b",
+          hosts: [{ ...snapshot.hosts[0], workspace: "/repo-b" }],
+        },
+      }));
+      expect(await screen.findByText("branch-b")).toBeInTheDocument();
+      expect(screen.queryByText("branch-a")).not.toBeInTheDocument();
+      await waitFor(() => expect(treeRequests()).toBeGreaterThan(previous));
+    } finally {
       fetchMock.mockRestore();
     }
   });

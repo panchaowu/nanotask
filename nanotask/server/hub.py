@@ -30,6 +30,7 @@ from nanotask.packs import (
 )
 from nanotask.platform import SSHTarget, WorkspaceSnapshotManager, resolve_app_paths
 from nanotask.providers import OpenAIProvider
+from nanotask.providers.openai import infer_api_surface
 from nanotask.server.capabilities_ops import (
     apply_policy_update,
     enabled_skill_paths,
@@ -51,11 +52,12 @@ from nanotask.server.protocol import (
     RunView,
     ServerMessage,
     SettingsView,
+    ThreadView,
 )
 from nanotask.storage import SQLiteStore
 
 WSSender = Callable[[dict[str, Any]], Awaitable[None]]
-HostHarnessFactory = Callable[[str], Harness]
+HostHarnessFactory = Callable[[str, str, bool], Harness]
 
 
 class _HubHostDirectory:
@@ -120,13 +122,13 @@ class ControlPlaneHub:
         self.processes = BackgroundProcessManager(resolve_app_paths().logs_dir)
         self.subagents = SubagentRegistry(max_concurrency=3)
         self.mcp_gateway = MCPGateway()
-        self._selfdev_managers: dict[str, SelfDevManager] = {}
+        self._selfdev_managers: dict[tuple[str, str], SelfDevManager] = {}
         self.reload_requested: bool = False
         self._reload_trigger: Callable[[], None] | None = None
         self._reload_task: asyncio.Task[None] | None = None
         self._fork_contexts: dict[str, dict[str, Any]] = {}
         self._harness_factory = harness_factory
-        self._host_harnesses: dict[tuple[str, bool], Harness] = {}
+        self._host_harnesses: dict[tuple[str, str, bool], Harness] = {}
         self._child_handles: dict[str, RunHandle] = {}
         self._host_probe_state: dict[str, tuple[bool, str, str]] = {"local": (True, "", "")}
         self._hidden_hosts: set[str] = set()
@@ -165,8 +167,14 @@ class ControlPlaneHub:
         await self._hydrate_hosts_state(store)
         await self._probe_provider(broadcast=False)
 
+        workspaces = {row["id"]: row for row in await store.list_workspaces()}
         for thread_row in await store.list_threads():
             config = thread_row["config"]
+            workspace = workspaces[thread_row["workspace_id"]]
+            self.projection.upsert_thread(
+                thread_row["id"], host_id=workspace["host_id"], workspace=workspace["root_path"],
+                title=thread_row["title"], select=False,
+            )
             if "fork" in config:
                 self._register_fork(str(thread_row["id"]), str(thread_row["title"]), config, select=False)
         runs = await store.list_runs()
@@ -180,7 +188,7 @@ class ControlPlaneHub:
             cp_data = checkpoint.state_snapshot if checkpoint else {}
             pack_data = cp_data.get("pack_data", {})
             meta_record = await store.get_pack_state("run", rid, "server", "metadata")
-            meta = meta_record[1] if meta_record else cp_data.get("metadata", {}) or pack_data.get("server_run", {})
+            meta = meta_record[1] if meta_record else {**pack_data.get("server_run", {}), **cp_data.get("metadata", {})}
             view = self.projection.register_run(
                 rid,
                 tid,
@@ -209,6 +217,10 @@ class ControlPlaneHub:
             view.error = row.get("error") or view.error
             if view.status in {"completed", "failed", "cancelled", "interrupted"}:
                 view.final_text = str(row.get("final_text") or "")
+
+        active = self.projection.snapshot.threads.get(self.projection.snapshot.active_thread_id)
+        if active is not None:
+            self._show_workspace(active.host_id, active.workspace)
 
     def _host_views(self) -> list[HostView]:
         statuses: list[HostView] = []
@@ -377,9 +389,11 @@ class ControlPlaneHub:
             raise ValueError("prompt or attachments required")
         thread_id = str(p.get("thread_id") or self.projection.snapshot.active_thread_id or new_id("thread"))
         thread = self.projection.snapshot.threads.get(thread_id)
-        host_id = str(p.get("host_id") or (thread.host_id if thread else self.projection.snapshot.active_host_id) or "local")
+        host_id = thread.host_id if thread else str(p.get("host_id") or self.projection.snapshot.active_host_id or "local")
         read_only = bool(p.get("read_only", False))
-        active_harness = self._harness_for_host(host_id, read_only=read_only)
+        active_harness = self._harness_for_host(
+            host_id, workspace_override=thread.workspace if thread else None, read_only=read_only,
+        )
         ws_path = active_harness.target.workspace if active_harness.target else "."
         snap_id = ""
         snap_backend = ""
@@ -406,6 +420,7 @@ class ControlPlaneHub:
             user_metadata={"display_prompt": prompt, "attachments": display_chips},
             prior_messages=prior_messages,
             thread_id=thread_id,
+            metadata={"host_id": host_id, "workspace": ws_path, "read_only": read_only},
         )
         view = self.projection.register_run(
             handle.run_id,
@@ -424,10 +439,8 @@ class ControlPlaneHub:
             view.mission = mission.model_copy(deep=True)
         handle.state.pinned_facts[:] = facts
         view.context.pinned_facts = list(facts)
-        handle.state.pack_data["server_run"] = {
-            "host_id": host_id, "workspace": ws_path, "role": view.role,
-            "background": view.background, "read_only": read_only,
-        }
+        self._show_workspace(host_id, ws_path)
+        await self._persist_thread_workspace(self.projection.snapshot.threads[handle.state.thread_id])
         if snap_id:
             await self.harness.store.set_pack_state(
                 "run", handle.run_id, "server", "snapshot",
@@ -448,18 +461,22 @@ class ControlPlaneHub:
         checkpoint = await self.harness.store.load_latest_checkpoint(run_id)
         if checkpoint is None:
             raise ValueError("run has no checkpoint")
-        meta = metadata[1] if metadata else checkpoint.state_snapshot.get("metadata", {})
+        cp = checkpoint.state_snapshot
+        meta = metadata[1] if metadata else {**cp.get("pack_data", {}).get("server_run", {}), **cp.get("metadata", {})}
         read_only = bool(meta.get("read_only", False))
-        harness = self._harness_for_host(view.host_id, read_only=read_only)
+        harness = self._harness_for_host(view.host_id, workspace_override=view.workspace, read_only=read_only)
         if (harness.target.workspace if harness.target else ".") != view.workspace:
             raise ValueError("the configured workspace no longer matches this checkpoint")
         handle = await self.supervisor.resume(
             harness, run_id, prompt=str(p.get("prompt") or ""),
             workspace_id=f"{view.host_id}:{view.workspace}", read_only=read_only,
         )
+        handle.state.metadata["read_only"] = read_only
         handle.state.pinned_facts[:] = list(dict.fromkeys([*handle.state.pinned_facts, *view.context.pinned_facts]))
         handle.add_done_callback(lambda _: self._schedule_reload_if_idle())
         self.projection.select_thread(view.thread_id)
+        thread = self.projection.snapshot.threads[view.thread_id]
+        self._show_workspace(thread.host_id, thread.workspace)
         self.projection.snapshot.active_run_id = run_id
         await self._broadcast_snapshot()
         return {"ok": True, "run_id": run_id, "thread_id": view.thread_id}
@@ -512,6 +529,7 @@ class ControlPlaneHub:
         thread.run_ids = list(fork["run_ids"])
         if select:
             self.projection.select_thread(thread_id)
+            self._show_workspace(thread.host_id, thread.workspace)
 
     @staticmethod
     def _run_history(run: RunView, at_turn: int | None = None) -> list[Message]:
@@ -567,7 +585,7 @@ class ControlPlaneHub:
             host_id = str(p.get("host_id") or self.projection.snapshot.active_host_id or "local")
             ws = str(p.get("workspace") or self.hosts.get_config(host_id).workspace)
             tid = new_id("thread")
-            self.projection.upsert_thread(
+            thread = self.projection.upsert_thread(
                 tid,
                 host_id=host_id,
                 workspace=ws,
@@ -575,17 +593,22 @@ class ControlPlaneHub:
                 select=True,
             )
             self.projection.snapshot.active_run_id = ""
+            self._show_workspace(host_id, ws)
+            await self._persist_thread_workspace(thread)
             await self._broadcast_snapshot()
             return {"ok": True, "thread_id": tid}
         if kind == "cmd.thread.select":
             tid = str(p.get("thread_id", ""))
             self.projection.select_thread(tid)
+            thread = self.projection.snapshot.threads[tid]
+            self._show_workspace(thread.host_id, thread.workspace)
             await self._broadcast_snapshot()
             return {"ok": True, "thread_id": tid}
         if kind == "cmd.thread.rename":
             tid = str(p.get("thread_id", ""))
             title = str(p.get("title", "")).strip()
             self.projection.rename_thread(tid, title)
+            await self._persist_thread_workspace(self.projection.snapshot.threads[tid])
             await self._broadcast_snapshot()
             return {"ok": True, "thread_id": tid, "title": title}
         if kind == "cmd.thread.delete":
@@ -594,6 +617,9 @@ class ControlPlaneHub:
             self.projection.delete_thread(tid)
             if isinstance(self.harness.store, SQLiteStore):
                 await self.harness.store.delete_thread_and_runs(tid)
+            active = self.projection.snapshot.threads.get(self.projection.snapshot.active_thread_id)
+            if active is not None:
+                self._show_workspace(active.host_id, active.workspace)
             await self._broadcast_snapshot()
             return {"ok": True}
         raise ValueError(f"unsupported thread command: {kind}")
@@ -614,6 +640,30 @@ class ControlPlaneHub:
         if kind == "cmd.host.delete":
             return await self._delete_ssh_host(str(p.get("host_id") or ""))
         raise ValueError(f"unsupported host command: {kind}")
+
+    def _show_workspace(self, host_id: str, workspace: str) -> None:
+        try:
+            cfg = self.hosts.get_config(host_id)
+        except KeyError:
+            return
+        if not workspace or (cfg.mode == "local" and not Path(workspace).is_dir()):
+            return
+        if cfg.workspace != workspace:
+            self.hosts.register(cfg.model_copy(update={"workspace": workspace}))
+            self.projection.set_hosts(self._host_views())
+        if self.projection.snapshot.active_host_id != host_id:
+            self.projection.set_active_host(host_id)
+
+    async def _persist_thread_workspace(self, thread: ThreadView) -> None:
+        store = self.harness.store
+        if isinstance(store, SQLiteStore):
+            workspace_id = f"{thread.host_id}:{thread.workspace}"
+            await store.upsert_workspace(
+                workspace_id, name=thread.workspace, root_path=thread.workspace, host_id=thread.host_id,
+            )
+            fork = self._fork_contexts.get(thread.thread_id)
+            config = {"host_id": thread.host_id, "workspace": thread.workspace, "fork": fork} if fork is not None else None
+            await store.upsert_thread(thread.thread_id, workspace_id=workspace_id, title=thread.title, config=config)
 
     async def _configure_host_workspace(self, p: dict[str, Any]) -> dict[str, Any]:
         host_id = str(p.get("host_id") or self.projection.snapshot.active_host_id or "local")
@@ -639,7 +689,11 @@ class ControlPlaneHub:
             remote_python=old.remote_python,
         )
         self.hosts.register(updated)
-        self._invalidate_host_harnesses(host_id)
+        thread = self.projection.snapshot.threads.get(self.projection.snapshot.active_thread_id)
+        if thread is not None and (thread.host_id == host_id or not thread.run_ids):
+            thread.host_id, thread.workspace = host_id, workspace
+            await self._persist_thread_workspace(thread)
+            self._show_workspace(host_id, workspace)
         await self._persist_hosts_state()
         self.projection.set_hosts(self._host_views())
         await self._broadcast_snapshot()
@@ -802,6 +856,7 @@ class ControlPlaneHub:
         if kind == "cmd.settings.update":
             prov = self._settings.provider
             old_url = prov.base_url
+            old_model = prov.model
             current_key = self._configured_provider_key()
             if p.get("base_url"):
                 prov.base_url = str(p["base_url"]).strip()
@@ -809,6 +864,10 @@ class ControlPlaneHub:
                 prov.model = str(p["model"]).strip()
             if p.get("api_surface") in {"responses", "chat"}:
                 prov.api_surface = cast(Literal["responses", "chat"], p["api_surface"])
+            elif "api_surface" not in p and prov.model != old_model:
+                prov.api_surface = infer_api_surface(prov.model)
+            elif "api_surface" not in p and isinstance(self.harness.engine.provider, OpenAIProvider):
+                prov.api_surface = self.harness.engine.provider.api_surface
             if p.get("reasoning_effort") in {"off", "minimal", "low", "medium", "high", "xhigh"}:
                 prov.reasoning_effort = cast(
                     Literal["off", "minimal", "low", "medium", "high", "xhigh"],
@@ -1113,17 +1172,27 @@ class ControlPlaneHub:
                     return candidate
         return None
 
-    def _harness_for_host(self, host_id: str, *, read_only: bool = False) -> Harness:
-        cache_key = (host_id, read_only)
+    def _harness_for_host(
+        self, host_id: str, *, workspace_override: str | None = None, read_only: bool = False,
+    ) -> Harness:
+        if self._harness_factory is not None:
+            workspace = workspace_override or next(
+                (h.workspace for h in self.hosts.list_hosts() if h.id == host_id), "",
+            )
+        else:
+            workspace = workspace_override or self.hosts.get_config(host_id).workspace
+        cache_key = (host_id, workspace, read_only)
         if cache_key in self._host_harnesses:
             return self._host_harnesses[cache_key]
         if self._harness_factory is not None:
-            built = self._harness_factory(host_id)
+            built = self._harness_factory(host_id, workspace, read_only)
         else:
             # For unit tests injecting a custom Harness without live coding_harness rebuild
-            if host_id == "local" and not read_only and self._is_custom_injected_harness():
+            base_workspace = self.harness.target.workspace if self.harness.target else "."
+            if (host_id == "local" and not read_only and self._is_custom_injected_harness()
+                    and (workspace_override is None or workspace == base_workspace)):
                 return self.harness
-            target = self.hosts.create_execution_target(host_id)
+            target = self.hosts.create_execution_target(host_id, workspace=workspace)
             pol = self._settings.policy
             budget = RunBudget(
                 max_turns=pol.max_turns,
@@ -1243,10 +1312,7 @@ class ControlPlaneHub:
         """Immediately register a spawned child subagent into UIProjection so it streams live to the UI."""
         parent = self.projection.snapshot.runs.get(req.parent_run_id)
         thread_id = req.thread_id or (parent.thread_id if parent else self.projection.snapshot.active_thread_id)
-        try:
-            ws = self.hosts.get_config(child_host_id).workspace
-        except KeyError:
-            ws = parent.workspace if parent else "."
+        ws = str(handle.state.metadata["workspace"])
         run_view = self.projection.register_run(
             req.child_run_id,
             thread_id,
@@ -1258,10 +1324,6 @@ class ControlPlaneHub:
             model=child_model or self._settings.provider.model,
             prompt=req.prompt,
         )
-        handle.state.pack_data["server_run"] = {
-            "host_id": child_host_id, "workspace": ws, "role": req.role.name,
-            "background": req.background, "read_only": not req.role.can_write,
-        }
         self._child_handles[handle.run_id] = handle
         self._set_engine_window(handle.engine, self._settings.policy.context_window_tokens)
 
@@ -1284,10 +1346,10 @@ class ControlPlaneHub:
         resolved = Path(workspace).resolve()
         if not (resolved / ".git").exists() and not any((p / ".git").exists() for p in resolved.parents):
             return None
-        key = str(resolved)
+        key = (host_id, str(resolved))
         mgr = self._selfdev_managers.get(key)
         if mgr is None:
-            mgr = SelfDevManager(key)
+            mgr = SelfDevManager(str(resolved))
             self._selfdev_managers[key] = mgr
         return mgr
 

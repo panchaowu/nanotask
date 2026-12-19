@@ -177,6 +177,7 @@ class SQLiteStore:
                         title, config_json, created_at, updated_at
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT(id) DO UPDATE SET
+                        workspace_id = excluded.workspace_id,
                         title = excluded.title,
                         config_json = excluded.config_json,
                         updated_at = excluded.updated_at
