@@ -130,6 +130,11 @@ class WorkspaceSnapshotManager:
     ) -> RestorePreview:
         rec = self._require_record(snapshot_id)
         if rec.backend == "git":
+            if not await self._is_git_repo(target):
+                raise RuntimeError(
+                    f"Snapshot '{snapshot_id}' belongs to Git workspace '{rec.workspace}', "
+                    f"but current workspace '{target.workspace}' is not a Git repository."
+                )
             impacts = await self._git_preview_restore(target, rec.ref_or_path)
             return RestorePreview(snapshot_id=snapshot_id, backend="git", files=tuple(impacts))
         impacts = await self._cas_preview_restore(target, Path(rec.ref_or_path))
@@ -139,6 +144,11 @@ class WorkspaceSnapshotManager:
         self, target: ExecutionTarget, snapshot_id: str
     ) -> RestoreOutcome:
         rec = self._require_record(snapshot_id)
+        if rec.backend == "git" and not await self._is_git_repo(target):
+            raise RuntimeError(
+                f"Snapshot '{snapshot_id}' belongs to Git workspace '{rec.workspace}', "
+                f"but current workspace '{target.workspace}' is not a Git repository."
+            )
         # Safety Net: ALWAYS snapshot current state first so the restore itself is 1-click undoable!
         undo_rec = await self.create_snapshot(
             target,

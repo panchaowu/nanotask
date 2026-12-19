@@ -329,6 +329,22 @@ def _make_revert_handler(hub: ControlPlaneHub) -> Any:
     return revert_handler
 
 
+def _target_for_snapshot(hub: ControlPlaneHub, host_id: str, snapshot_id: str) -> ExecutionTarget:
+    """Resolve snapshot target using the snapshot's original workspace if still present."""
+    rec = hub.snapshots.get_record(snapshot_id)
+    if rec is not None and rec.workspace:
+        if rec.host_id == "local":
+            orig = Path(rec.workspace)
+            if orig.is_dir():
+                return hub.hosts.create_execution_target("local", workspace=str(orig))
+        else:
+            try:
+                return hub.hosts.create_execution_target(rec.host_id, workspace=rec.workspace)
+            except KeyError:
+                pass
+    return _get_target(hub, host_id)
+
+
 def _make_snapshot_preview_handler(hub: ControlPlaneHub) -> Any:
     async def preview_handler(request: web.Request) -> web.Response:
         snapshot_id = request.query.get("snapshot_id", "").strip()
@@ -336,7 +352,7 @@ def _make_snapshot_preview_handler(hub: ControlPlaneHub) -> Any:
         if not snapshot_id:
             return web.json_response({"error": "snapshot_id is required"}, status=400)
         try:
-            target = _get_target(hub, host_id)
+            target = _target_for_snapshot(hub, host_id, snapshot_id)
             preview = await hub.snapshots.preview_restore(target, snapshot_id)
             return web.json_response({
                 "snapshot_id": preview.snapshot_id,
@@ -374,7 +390,7 @@ def _make_snapshot_restore_handler(hub: ControlPlaneHub) -> Any:
         thread_id = run_view.thread_id if run_view is not None else ""
 
         try:
-            target = _get_target(hub, host_id)
+            target = _target_for_snapshot(hub, host_id, snapshot_id)
             outcome = await hub.snapshots.restore_snapshot(target, snapshot_id)
             if run_view is not None and thread_id:
                 if mode == "files_and_chat":
@@ -414,7 +430,7 @@ def _make_snapshot_undo_handler(hub: ControlPlaneHub) -> Any:
         if not snapshot_id:
             return web.json_response({"error": "no undo snapshot available"}, status=400)
         try:
-            target = _get_target(hub, host_id)
+            target = _target_for_snapshot(hub, host_id, snapshot_id)
             outcome = await hub.snapshots.restore_snapshot(target, snapshot_id)
             hub.projection.set_last_undo("", "")
             await hub.broadcast_snapshot()

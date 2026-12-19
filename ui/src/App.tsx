@@ -179,6 +179,8 @@ export function App() {
   });
   const [draggingTerminal, setDraggingTerminal] = useState(false);
   const [runningTerminalsCount, setRunningTerminalsCount] = useState(0);
+  const [isSupervised, setIsSupervised] = useState(false);
+  const [reloadingSelf, setReloadingSelf] = useState(false);
 
   const clientRef = useRef<NanoTaskWSClient | null>(null);
 
@@ -367,7 +369,16 @@ export function App() {
       return installDebugBridge(null);
     }
 
-    void connectWithToken(initialToken).catch((err) => {
+    void connectWithToken(initialToken)
+      .then(() =>
+        fetch("/api/health")
+          .then((r) => (r.ok ? r.json() : null))
+          .then((h: { supervised?: boolean } | null) => {
+            if (h && typeof h.supervised === "boolean") setIsSupervised(h.supervised);
+          })
+          .catch(() => {})
+      )
+      .catch((err) => {
       const msg = err instanceof Error ? err.message : String(err);
       if (msg.includes("401")) {
         useAppStore.getState().setLastError(msg);
@@ -1007,6 +1018,33 @@ export function App() {
                 </>
               )}
             </button>
+
+            {isSupervised && (
+              <button
+                type="button"
+                disabled={reloadingSelf}
+                title="Hot-reload NanoTask via watchdog supervisor (auto-rolls back on boot failure)"
+                onClick={async () => {
+                  setReloadingSelf(true);
+                  try {
+                    await fetch("/api/selfdev/reload", {
+                      method: "POST",
+                      headers: {
+                        "Content-Type": "application/json",
+                        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+                      },
+                      body: JSON.stringify({ reason: "UI header hot-reload" }),
+                    });
+                  } finally {
+                    window.setTimeout(() => setReloadingSelf(false), 3000);
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-lg border border-ok/40 bg-ok/10 px-2.5 py-1 text-xs font-medium text-ok hover:bg-ok/20 disabled:opacity-50"
+              >
+                <RotateCcw className={`h-3.5 w-3.5 ${reloadingSelf ? "animate-spin" : ""}`} />
+                <span className="hidden sm:inline">{reloadingSelf ? "Reloading…" : "Reload"}</span>
+              </button>
+            )}
 
             <button
               type="button"

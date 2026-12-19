@@ -8,6 +8,7 @@ from typing import Any
 
 from nanotask.app.builder import Harness, HarnessBuilder
 from nanotask.app.handle import RunHandle
+from nanotask.app.rules import discover_workspace_rules, discover_workspace_skill_dirs
 from nanotask.core import ExecutionTarget, Provider, RunBudget, RunEvent, RunResult, Store
 from nanotask.packs import (
     BackgroundProcessManager,
@@ -21,7 +22,10 @@ from nanotask.packs import (
     MCPPack,
     PolicyPack,
     PolicyRule,
+    ReloadCallback,
     RemoteHostsPack,
+    SelfDevManager,
+    SelfDevPack,
     ShellPack,
     SkillsPack,
     SubagentPack,
@@ -92,6 +96,9 @@ def _build_coding_system_prompt(
             "(accepting short names like 'mac', 'ios', 'android', 'local').\n"
             f"Configured devices:\n{chr(10).join(host_lines)}"
         )
+    if isinstance(exec_target, LocalTarget):
+        for rule_label, rule_body in discover_workspace_rules(exec_target.workspace):
+            sys_parts.append(f"[Workspace Rule: {rule_label}]\n{rule_body}")
     if custom_system_prompt.strip():
         sys_parts.append(f"[User Global Instructions]\n{custom_system_prompt.strip()}")
     for skill_name, skill_body in preloaded_skill_bodies:
@@ -220,6 +227,8 @@ def coding_harness(
     subagent_registry: SubagentRegistry | None = None,
     child_event_listener: Callable[[RunEvent], Awaitable[None] | None] | None = None,
     on_child_started: Callable[[RunHandle, ChildRunRequest, str, str], None] | None = None,
+    selfdev_manager: SelfDevManager | None = None,
+    on_selfdev_reload: ReloadCallback | None = None,
 ) -> Harness:
     """Full-featured engineering harness: Fs + Shell + Git + Hosts + Context + Policy + Skills + MCP + Subagents + Guardrails."""
     paths = resolve_app_paths()
@@ -278,10 +287,23 @@ def coding_harness(
     )
     if not read_only:
         builder.with_pack(shell_pack)
+    builder.with_pack(
+        SelfDevPack(
+            exec_target,
+            read_only=read_only,
+            manager=selfdev_manager,
+            on_reload=on_selfdev_reload,
+        )
+    )
     if host_directory is not None:
         builder.with_pack(RemoteHostsPack(host_directory, read_only=read_only))
-    if skill_paths:
-        builder.with_pack(SkillsPack(paths=list(skill_paths)))
+    merged_skill_paths = list(skill_paths)
+    if isinstance(exec_target, LocalTarget):
+        for local_sd in discover_workspace_skill_dirs(exec_target.workspace):
+            if str(local_sd) not in {str(p) for p in merged_skill_paths}:
+                merged_skill_paths.append(local_sd)
+    if merged_skill_paths:
+        builder.with_pack(SkillsPack(paths=merged_skill_paths))
     if mcp_gateway is not None:
         builder.with_pack(MCPPack(mcp_gateway))
 

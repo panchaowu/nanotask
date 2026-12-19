@@ -15,6 +15,7 @@ from nanotask.server.protocol import (
     SettingsView,
     ThreadView,
     TimelineEntry,
+    TodoItemView,
     ToolCallView,
     UIStateSnapshot,
 )
@@ -301,13 +302,25 @@ def _apply_user_message(
 def _apply_control_events(run: RunView, event: RunEvent, p: dict[str, Any]) -> None:
     kind = event.kind
     if kind == EventKind.ARTIFACT_CREATED:
+        art_kind = str(p.get("kind", "text"))
+        art_data = dict(p.get("data", {})) if isinstance(p.get("data"), dict) else {}
+        if art_kind == "todos" and isinstance(art_data.get("items"), list):
+            parsed_todos: list[TodoItemView] = []
+            for item in art_data["items"]:
+                if isinstance(item, dict):
+                    try:
+                        parsed_todos.append(TodoItemView.model_validate(item))
+                    except Exception:
+                        continue
+            run.todos = parsed_todos
+            return
         run.artifacts.append(
             ArtifactView(
                 id=str(p.get("artifact_id", "")),
-                kind=str(p.get("kind", "text")),
+                kind=art_kind,
                 title=str(p.get("title", "")),
                 path=str(p.get("path", "")),
-                data=dict(p.get("data", {})) if isinstance(p.get("data"), dict) else {},
+                data=art_data,
             )
         )
     elif kind == EventKind.APPROVAL_REQUESTED:

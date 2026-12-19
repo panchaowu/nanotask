@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
@@ -12,6 +14,7 @@ import httpx
 import typer
 
 from nanotask.app import HostRegistry, coding_harness, load_config, minimal_harness
+from nanotask.cli.supervisor_proc import RELOAD_EXIT_CODE, run_supervised_ui
 from nanotask.core import EventKind, RunEvent
 from nanotask.platform import DirectoryLock, create_secret_store, resolve_app_paths
 from nanotask.providers import AnthropicProvider, OpenAIProvider
@@ -135,14 +138,37 @@ def ui(
     reasoning: Annotated[str | None, typer.Option("--reasoning")] = None,
     config: Annotated[Path | None, typer.Option("--config", "-c")] = None,
     token: Annotated[str | None, typer.Option("--token", help="Optional Bearer token (disabled by default)")] = None,
+    db: Annotated[Path | None, typer.Option("--db", help="Custom SQLite database path (isolated Canary/dev mode)")] = None,
+    supervised: Annotated[bool, typer.Option("--supervised", help="Run under watchdog supervisor for safe hot-reload & auto-rollback")] = False,
 ) -> None:
     """Start the NanoTask V2 Web UI & AI Debug Bridge (binds 0.0.0.0 by default, no token required)."""
+    if supervised and os.environ.get("NANOTASK_SUPERVISED") != "1":
+        child_args = ["--workspace", str(workspace), "--host", host, "--port", str(port)]
+        if base_url:
+            child_args.extend(["--base-url", base_url])
+        if model:
+            child_args.extend(["--model", model])
+        if api_surface:
+            child_args.extend(["--api-surface", api_surface])
+        if reasoning:
+            child_args.extend(["--reasoning", reasoning])
+        if config:
+            child_args.extend(["--config", str(config)])
+        if token:
+            child_args.extend(["--token", token])
+        if db:
+            child_args.extend(["--db", str(db)])
+        rc = run_supervised_ui(child_args, port=port, repo_root=workspace)
+        raise typer.Exit(rc)
+
     from aiohttp import web
 
     paths = resolve_app_paths()
     paths.ensure_dirs()
-    with DirectoryLock(paths.data_dir):
-        store = SQLiteStore(paths.data_dir / "nanotask_v2.sqlite3")
+    lock_ctx: Any = DirectoryLock(paths.data_dir) if db is None else contextlib.nullcontext()
+    db_path = db if db is not None else (paths.data_dir / "nanotask_v2.sqlite3")
+    with lock_ctx:
+        store = SQLiteStore(db_path)
         hosts = HostRegistry()
         provider = _build_provider_from_config(
             config, base_url=base_url, model=model, api_surface=api_surface, reasoning=reasoning
@@ -153,10 +179,30 @@ def ui(
         suffix = f"/?token={active_token}" if active_token else "/"
         typer.echo(f"NanoTask V2 UI: http://{host}:{port}{suffix} (local: http://127.0.0.1:{port}{suffix})")
         typer.echo(f"Provider: {provider.model} ({getattr(provider, 'api_surface', 'anthropic')})")
+
+        async def _serve_until_stop() -> None:
+            runner = web.AppRunner(web_app)
+            await runner.setup()
+            site = web.TCPSite(runner, host=host, port=port)
+            await site.start()
+            stop_event = asyncio.Event()
+            if os.environ.get("NANOTASK_SUPERVISED") == "1":
+                hub.set_reload_trigger(stop_event.set)
+            try:
+                await stop_event.wait()
+            except asyncio.CancelledError:
+                pass
+            finally:
+                await runner.cleanup()
+
         try:
-            web.run_app(web_app, host=host, port=port, print=None)
+            asyncio.run(_serve_until_stop())
+        except KeyboardInterrupt:
+            pass
         finally:
             store.close()
+        if hub.reload_requested:
+            raise typer.Exit(RELOAD_EXIT_CODE)
 
 
 @app.command()

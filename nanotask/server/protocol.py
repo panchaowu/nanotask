@@ -80,6 +80,12 @@ class SettingsView(ProtocolModel):
     policy: PolicySettingsView = Field(default_factory=PolicySettingsView)
 
 
+class TodoItemView(ProtocolModel):
+    id: str
+    content: str
+    status: Literal["pending", "in_progress", "completed", "cancelled"] = "pending"
+
+
 class ArtifactView(ProtocolModel):
     id: str
     kind: str
@@ -187,6 +193,7 @@ class RunView(ProtocolModel):
     timeline: list[TimelineEntry] = Field(default_factory=list)
     tool_calls: list[ToolCallView] = Field(default_factory=list)
     artifacts: list[ArtifactView] = Field(default_factory=list)
+    todos: list[TodoItemView] = Field(default_factory=list)
 
 
 class UIStateSnapshot(ProtocolModel):
@@ -332,6 +339,12 @@ export interface SettingsView {
   policy: PolicySettingsView;
 }
 
+export interface TodoItemView {
+  id: string;
+  content: string;
+  status: "pending" | "in_progress" | "completed" | "cancelled";
+}
+
 export interface ArtifactView {
   id: string;
   kind: string;
@@ -441,6 +454,7 @@ export interface RunView {
   timeline: TimelineEntry[];
   tool_calls: ToolCallView[];
   artifacts: ArtifactView[];
+  todos: TodoItemView[];
 }
 
 export interface UIStateSnapshot {

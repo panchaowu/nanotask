@@ -1,0 +1,34 @@
+# NanoTask V2 — Self-Development & Engineering Guide (`AGENTS.md`)
+
+This repository is **NanoTask V2**, a cross-platform microkernel AI Agent harness & React IDE WebUI.
+
+## Architecture Anti-Rot Invariants (CI-Enforced in `tests/architecture/test_invariants.py`)
+1. **Zero Mixins**: No `*Mixin` classes and no multiple-concrete-base inheritance anywhere in `nanotask/`.
+2. **Pure-Stdlib Microkernel (`nanotask/core/`)**: <= 12 `.py` files, <= 1,800 code lines, stdlib imports ONLY.
+3. **Single Platform Boundary (`nanotask/platform/`)**: Only `nanotask/platform/` may import `msvcrt`, `fcntl`, `winreg`, `termios`, `pty` or access `os.name`, `sys.platform`, `ctypes.windll`.
+4. **Strict Top-Down DAG & Zero Cross-Pack Imports**:
+   `cli / server -> app -> packs -> providers / storage -> platform -> core`.
+   Packs under `nanotask/packs/<pack>/` must NEVER import another pack.
+5. **Declarative `__init__.py` & No Private Cross-Module Imports**: Only docstrings/imports/assignments in `__init__.py`; never import `_private` symbols across modules.
+6. **UI = `render(ServerState)` + Semantic Themes**:
+   - Whenever `nanotask/server/protocol.py` changes, regenerate `ui/src/generated/protocol.ts` via `python -m nanotask codegen --out ui/src/generated/protocol.ts`.
+   - Zero hardcoded Tailwind palette classes (`bg-zinc-*`, `text-indigo-*`, etc.) in `ui/src/`; use semantic tokens (`bg-canvas`, `bg-sidebar`, `bg-surface`, `text-ink`, `bg-accent`, etc.).
+
+## Verification Gate (Run Before Finishing Any Change)
+```bash
+# Python
+pytest -q
+ruff check nanotask tests examples
+mypy --python-version 3.12 nanotask
+python -m nanotask codegen --out ui/src/generated/protocol.ts --check
+
+# React UI (required whenever ui/ changes)
+cd ui && npm run typecheck && npm test -- --run && npm run build
+```
+
+## Safe Self-Iteration Workflow (Editing NanoTask While Running)
+When improving NanoTask itself from a live session:
+1. Create an isolated worktree via `selfdev_start(name=...)` so the running server is never broken in-place.
+2. Implement changes inside the returned worktree path and run `read_lints(paths=[...])` after edits.
+3. Run `selfdev_verify(worktree_id=..., run_canary=True)` to pass full tests, architecture gates, UI build, and an ephemeral Canary server health check.
+4. Review changes with `selfdev_diff(worktree_id=...)`, merge via `selfdev_apply(worktree_id=...)`, and hot-reload with `selfdev_reload()` (under `nanotask ui --supervised`, failed boots automatically roll back to `refs/nanotask/last-known-good`).

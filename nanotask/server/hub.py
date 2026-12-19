@@ -19,7 +19,13 @@ from nanotask.core import (
     TextPart,
     new_id,
 )
-from nanotask.packs import BackgroundProcessManager, ChildRunRequest, MCPGateway, SubagentRegistry
+from nanotask.packs import (
+    BackgroundProcessManager,
+    ChildRunRequest,
+    MCPGateway,
+    SelfDevManager,
+    SubagentRegistry,
+)
 from nanotask.platform import SSHTarget, WorkspaceSnapshotManager, resolve_app_paths
 from nanotask.providers import OpenAIProvider
 from nanotask.server.capabilities_ops import (
@@ -110,6 +116,9 @@ class ControlPlaneHub:
         self.processes = BackgroundProcessManager(resolve_app_paths().logs_dir)
         self.subagents = SubagentRegistry(max_concurrency=3)
         self.mcp_gateway = MCPGateway()
+        self._selfdev_managers: dict[str, SelfDevManager] = {}
+        self.reload_requested: bool = False
+        self._reload_trigger: Callable[[], None] | None = None
         self._harness_factory = harness_factory
         self._host_harnesses: dict[tuple[str, bool], Harness] = {}
         self._host_probe_state: dict[str, tuple[bool, str, str]] = {"local": (True, "", "")}
@@ -966,6 +975,8 @@ class ControlPlaneHub:
                 subagent_registry=self.subagents,
                 child_event_listener=self._on_run_event,
                 on_child_started=self._on_child_started,
+                selfdev_manager=self._selfdev_manager_for(host_id, target.workspace),
+                on_selfdev_reload=self.request_supervised_reload,
             )
         if built.event_bus is not self.harness.event_bus:
             built.event_bus.add_listener(self._on_run_event)
@@ -1071,6 +1082,42 @@ class ControlPlaneHub:
         }
         self._patches.append(patch)
         asyncio.create_task(self._broadcast(patch))
+
+    def _selfdev_manager_for(self, host_id: str, workspace: str) -> SelfDevManager | None:
+        if host_id != "local":
+            return None
+        key = str(Path(workspace).resolve())
+        mgr = self._selfdev_managers.get(key)
+        if mgr is None:
+            mgr = SelfDevManager(key)
+            self._selfdev_managers[key] = mgr
+        return mgr
+
+    def set_reload_trigger(self, trigger: Callable[[], None]) -> None:
+        self._reload_trigger = trigger
+
+    async def request_supervised_reload(self, reason: str = "") -> dict[str, Any]:
+        """Request graceful supervised exit (code 75) so the external watchdog hot-reloads NanoTask."""
+        if self._reload_trigger is None:
+            return {
+                "ok": False,
+                "supervised": False,
+                "message": "Server is not running under `nanotask ui --supervised`. Restart manually or launch with `--supervised`.",
+            }
+        self.reload_requested = True
+        trigger = self._reload_trigger
+
+        async def _delayed_shutdown() -> None:
+            await asyncio.sleep(0.35)
+            trigger()
+
+        asyncio.create_task(_delayed_shutdown())
+        return {
+            "ok": True,
+            "supervised": True,
+            "reloading": True,
+            "reason": reason,
+        }
 
     async def close(self) -> None:
         self.harness.event_bus.remove_listener(self._on_run_event)

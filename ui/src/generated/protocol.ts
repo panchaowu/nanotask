@@ -74,6 +74,12 @@ export interface SettingsView {
   policy: PolicySettingsView;
 }
 
+export interface TodoItemView {
+  id: string;
+  content: string;
+  status: "pending" | "in_progress" | "completed" | "cancelled";
+}
+
 export interface ArtifactView {
   id: string;
   kind: string;
@@ -183,6 +189,7 @@ export interface RunView {
   timeline: TimelineEntry[];
   tool_calls: ToolCallView[];
   artifacts: ArtifactView[];
+  todos: TodoItemView[];
 }
 
 export interface UIStateSnapshot {

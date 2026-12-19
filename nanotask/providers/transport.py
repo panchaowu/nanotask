@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -25,6 +26,39 @@ from nanotask.providers.base import (
 class SSEMessage:
     event: str
     data: str
+
+
+_NON_RETRYABLE_ERROR_MARKERS = (
+    "invalid_request",
+    "cyber_policy",
+    "content_policy",
+    "content_filter",
+    "policy_violation",
+    "context_length_exceeded",
+    "model_not_found",
+)
+
+
+def _extract_readable_error(body: str) -> str:
+    """Unwrap nested JSON error messages from proxies so the UI shows clear text."""
+    text = body.strip()
+    for _ in range(2):
+        if not text.startswith("{"):
+            break
+        try:
+            parsed = json.loads(text)
+        except ValueError:
+            break
+        if isinstance(parsed, dict):
+            err = parsed.get("error")
+            if isinstance(err, dict) and isinstance(err.get("message"), str):
+                text = err["message"].strip()
+                continue
+            if isinstance(parsed.get("message"), str):
+                text = parsed["message"].strip()
+                continue
+        break
+    return text[:600]
 
 
 class HTTPTransport:
@@ -199,16 +233,25 @@ class HTTPTransport:
     def _raise_for_status(self, status_code: int, body: str) -> None:
         if status_code < 400:
             return
-        safe_body = self.redactor.redact_text(body[:400])
+        readable = self.redactor.redact_text(_extract_readable_error(body))
+        lower_raw = body.casefold()
         if status_code in {401, 403}:
-            raise ProviderAuthError(f"HTTP {status_code}: {safe_body}", status_code=status_code, retryable=False)
+            raise ProviderAuthError(
+                f"HTTP {status_code}: {readable}", status_code=status_code, retryable=False
+            )
         if status_code == 429:
-            raise ProviderRateLimitError(f"HTTP 429: {safe_body}", status_code=429, retryable=True)
+            raise ProviderRateLimitError(
+                f"HTTP 429: {readable}", status_code=429, retryable=True
+            )
+        if any(marker in lower_raw for marker in _NON_RETRYABLE_ERROR_MARKERS):
+            raise ProviderError(
+                f"HTTP {status_code}: {readable}", status_code=status_code, retryable=False
+            )
         if status_code >= 500:
             raise ProviderTransportError(
-                f"HTTP {status_code}: {safe_body}", status_code=status_code, retryable=True
+                f"HTTP {status_code}: {readable}", status_code=status_code, retryable=True
             )
-        raise ProviderError(f"HTTP {status_code}: {safe_body}", status_code=status_code, retryable=False)
+        raise ProviderError(f"HTTP {status_code}: {readable}", status_code=status_code, retryable=False)
 
     async def _sleep_backoff(self, attempt: int, cancel: CancellationToken | None) -> None:
         delay = min(self.backoff_max, self.backoff_base * (2**attempt))

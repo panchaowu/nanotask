@@ -7,6 +7,14 @@ from nanotask.packs.guardrails import AntiThrashHook, GuardrailPack
 from nanotask.packs.hosts import HostDirectory, RemoteHostsPack
 from nanotask.packs.mcp import MCPGateway, MCPPack, MCPServerSpec
 from nanotask.packs.policy import PolicyEngine, PolicyPack, PolicyRule, PrivacyHook
+from nanotask.packs.selfdev import (
+    LAST_KNOWN_GOOD_REF,
+    ReloadCallback,
+    SelfDevManager,
+    SelfDevPack,
+    SelfDevWorktree,
+    run_diagnostics,
+)
 from nanotask.packs.shell import BackgroundProcessManager, ShellPack
 from nanotask.packs.skills import SkillLibrary, SkillsPack
 from nanotask.packs.subagents import (
@@ -26,6 +34,7 @@ __all__ = [
     "GitIsoPack",
     "GuardrailPack",
     "HostDirectory",
+    "LAST_KNOWN_GOOD_REF",
     "MCPGateway",
     "MCPPack",
     "MCPServerSpec",
@@ -35,11 +44,16 @@ __all__ = [
     "PolicyRule",
     "PreWriteBackupHook",
     "PrivacyHook",
+    "ReloadCallback",
     "RemoteHostsPack",
+    "SelfDevManager",
+    "SelfDevPack",
+    "SelfDevWorktree",
     "ShellPack",
     "SkillLibrary",
     "SkillsPack",
     "SubagentPack",
     "SubagentRegistry",
     "SubagentRole",
+    "run_diagnostics",
 ]

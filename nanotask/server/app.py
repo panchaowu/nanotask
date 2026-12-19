@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hmac
 import json
+import os
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +47,7 @@ def create_web_app(
 
     app.add_routes([
         web.get("/api/health", _make_health_handler(hub)),
+        web.post("/api/selfdev/reload", _make_selfdev_reload_handler(hub)),
         web.get("/ws", _make_ws_handler(hub)),
         web.get("/api/fixtures/{run_id}", _make_fixture_handler(hub)),
         web.get("/api/artifacts/{run_id}/{artifact_id}", _make_artifact_handler(hub)),
@@ -74,9 +76,20 @@ def _make_health_handler(hub: ControlPlaneHub) -> Any:
             "status": "ok",
             "active_runs": list(hub.supervisor.active_run_ids()),
             "seq": hub.projection.snapshot.seq,
+            "supervised": os.environ.get("NANOTASK_SUPERVISED") == "1",
         })
 
     return health
+
+
+def _make_selfdev_reload_handler(hub: ControlPlaneHub) -> Any:
+    async def selfdev_reload(request: web.Request) -> web.Response:
+        body = await request.json() if request.can_read_body else {}
+        reason = str(body.get("reason") or "manual UI reload")
+        res = await hub.request_supervised_reload(reason)
+        return web.json_response(res, status=200 if res.get("ok") else 409)
+
+    return selfdev_reload
 
 
 def _make_ws_handler(hub: ControlPlaneHub) -> Any:
