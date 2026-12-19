@@ -93,9 +93,21 @@ class AnthropicProvider:
         text_chunks: list[str] = []
         blocks: dict[int, dict[str, Any]] = {}
         stats = {"input": 0, "output": 0, "cached": 0}
-        finish_reason = "end_turn"
+        state_box = {"finish_reason": "end_turn"}
 
-        async for sse in self.transport.stream_sse("/messages", payload, cancel=cancel):
+        def reset_attempt() -> None:
+            text_chunks.clear()
+            blocks.clear()
+            stats.update({"input": 0, "output": 0, "cached": 0})
+            state_box["finish_reason"] = "end_turn"
+
+        async for sse in self.transport.stream_sse(
+            "/messages",
+            payload,
+            cancel=cancel,
+            is_committed=lambda: bool(text_chunks),
+            on_retry=reset_attempt,
+        ):
             try:
                 event = json.loads(sse.data)
             except ValueError:
@@ -112,7 +124,7 @@ class AnthropicProvider:
             elif ev_type == "message_delta":
                 delta = event.get("delta") or {}
                 if delta.get("stop_reason"):
-                    finish_reason = str(delta["stop_reason"])
+                    state_box["finish_reason"] = str(delta["stop_reason"])
                 ev_usage = event.get("usage") or {}
                 if "output_tokens" in ev_usage:
                     stats["output"] = int(ev_usage["output_tokens"])
@@ -129,7 +141,7 @@ class AnthropicProvider:
                 output_tokens=stats["output"],
                 cached_tokens=stats["cached"],
             ),
-            finish_reason=finish_reason,
+            finish_reason=state_box["finish_reason"],
         )
 
 

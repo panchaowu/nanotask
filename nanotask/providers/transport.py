@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -107,8 +107,10 @@ class HTTPTransport:
         payload: Mapping[str, Any],
         *,
         cancel: CancellationToken | None = None,
+        is_committed: Callable[[], bool] | None = None,
+        on_retry: Callable[[], None] | None = None,
     ) -> AsyncIterator[SSEMessage]:
-        """Yield parsed SSE messages; retries only before the first meaningful event is yielded."""
+        """Yield parsed SSE messages; retries safely until visible output is committed."""
         url = f"{self.base_url}{path}"
         attempt = 0
         while True:
@@ -121,23 +123,33 @@ class HTTPTransport:
                         body = (await resp.aread()).decode("utf-8", errors="replace")
                         self._raise_for_status(resp.status_code, body)
                     async for msg in self._iter_sse_with_watchdog(resp, cancel=cancel):
-                        # Lifecycle-only headers (response.created / in_progress) do not produce user-visible
-                        # output; allow safe retry if the proxy drops the TCP connection right after them.
-                        if msg.event not in {"response.created", "response.in_progress", "ping"}:
+                        if is_committed is None and msg.event not in {
+                            "response.created",
+                            "response.in_progress",
+                            "ping",
+                        }:
                             emitted_any = True
                         yield msg
+                        if is_committed is not None and is_committed():
+                            emitted_any = True
                 return
             except RunCancelledError:
                 raise
             except ProviderError as exc:
-                if emitted_any or not exc.retryable or attempt >= self.max_retries:
+                committed = is_committed() if is_committed is not None else emitted_any
+                if committed or not exc.retryable or attempt >= self.max_retries:
                     raise
+                if on_retry is not None:
+                    on_retry()
                 await self._sleep_backoff(attempt, cancel)
                 attempt += 1
             except httpx.RequestError as exc:
+                committed = is_committed() if is_committed is not None else emitted_any
                 wrapped = ProviderTransportError(self.redactor.redact_text(str(exc)), retryable=True)
-                if emitted_any or attempt >= self.max_retries:
+                if committed or attempt >= self.max_retries:
                     raise wrapped from exc
+                if on_retry is not None:
+                    on_retry()
                 await self._sleep_backoff(attempt, cancel)
                 attempt += 1
 
@@ -147,13 +159,13 @@ class HTTPTransport:
         *,
         cancel: CancellationToken | None,
     ) -> AsyncIterator[SSEMessage]:
-        """Parse SSE while ignoring keepalive comments (`: ...`) for the stall timer."""
+        """Parse SSE while ignoring keepalive comments (`: ...\\n\\n`) for the stall timer."""
         line_iter = resp.aiter_lines().__aiter__()
         event_name = ""
         data_lines: list[str] = []
 
         while True:
-            line = await self._next_line(line_iter, cancel=cancel)
+            line = await self._next_line(line_iter, cancel=cancel, ignore_blank=not data_lines)
             if line is None:
                 if data_lines:
                     yield SSEMessage(event=event_name or "message", data="\n".join(data_lines))
@@ -180,6 +192,7 @@ class HTTPTransport:
         line_iter: AsyncIterator[str],
         *,
         cancel: CancellationToken | None,
+        ignore_blank: bool = False,
     ) -> str | None:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + self.stall_timeout if self.stall_timeout > 0 else None
@@ -220,8 +233,9 @@ class HTTPTransport:
                     line = next_task.result()
                 except StopAsyncIteration:
                     return None
-                # Ignore comment keepalives without resetting deadline!
-                if line.startswith(":"):
+                # Ignore comment keepalives (and trailing blank line of ': keepalive\n\n')
+                # without resetting deadline!
+                if line.startswith(":") or (ignore_blank and line == ""):
                     continue
                 return line
             finally:

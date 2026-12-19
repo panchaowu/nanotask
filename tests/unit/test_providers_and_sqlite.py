@@ -194,8 +194,8 @@ async def test_anthropic_streaming_with_prompt_caching() -> None:
 
 
 async def test_stall_watchdog_ignores_keepalive_comments_and_redacts_auth_error() -> None:
-    # 1. Keepalive comments alone must trigger ProviderStallError!
-    keepalives = [b": keepalive\n" for _ in range(10)]
+    # 1. Real wire SSE keepalives (`: keepalive\n\n` with trailing blank line) must STILL trigger ProviderStallError!
+    keepalives = [b": keepalive\n\n" for _ in range(10)]
 
     def stalled_handler(_: httpx.Request) -> httpx.Response:
         return httpx.Response(200, stream=_AsyncBytesStream(keepalives, delay=0.04))
@@ -211,6 +211,43 @@ async def test_stall_watchdog_ignores_keepalive_comments_and_redacts_auth_error(
     with pytest.raises(ProviderStallError):
         await provider.complete("sys", [Message(role="user", parts=(TextPart("hi"),))], [])
     await client.aclose()
+
+    # 1b. Incomplete chunked read mid-reasoning (before any visible output_text delta) must retry cleanly!
+    attempts = 0
+
+    class _DroppingReasoningStream(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            yield b'event: response.created\ndata: {"type":"response.created"}\n\n'
+            yield b'event: response.reasoning_summary_text.delta\ndata: {"type":"response.reasoning_summary_text.delta","delta":"stale_thought_"}\n\n'
+            raise httpx.RemoteProtocolError("peer closed connection without sending complete message body (incomplete chunked read)")
+
+    def flaky_reasoning_handler(_: httpx.Request) -> httpx.Response:
+        nonlocal attempts
+        attempts += 1
+        if attempts == 1:
+            return httpx.Response(200, stream=_DroppingReasoningStream())
+        return httpx.Response(
+            200,
+            stream=_AsyncBytesStream([
+                b'event: response.reasoning_summary_text.delta\ndata: {"type":"response.reasoning_summary_text.delta","delta":"clean_thought"}\n\n',
+                b'event: response.output_text.delta\ndata: {"type":"response.output_text.delta","delta":"Recovered answer"}\n\n',
+                b'event: response.completed\ndata: {"type":"response.completed","response":{"status":"completed","usage":{"input_tokens":10,"output_tokens":5}}}\n\n',
+            ]),
+        )
+
+    client_retry = httpx.AsyncClient(transport=httpx.MockTransport(flaky_reasoning_handler))
+    provider_retry = OpenAIProvider(
+        base_url="https://mock.local/v1",
+        api_surface="responses",
+        max_retries=2,
+        client=client_retry,
+    )
+    provider_retry.transport.backoff_base = 0.01
+    recovered = await provider_retry.complete("sys", [Message.user("hi")], [])
+    await client_retry.aclose()
+    assert attempts == 2
+    assert recovered.text == "Recovered answer"
+    assert recovered.metadata["reasoning_summary"] == "clean_thought"
 
     # 2. 401 fails fast without retry and redacts api_key
     calls = 0

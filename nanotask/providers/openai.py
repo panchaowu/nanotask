@@ -138,7 +138,20 @@ class OpenAIProvider:
         ordered_keys: list[str] = []
         state_box: dict[str, Any] = {"usage": TokenUsage(), "finish_reason": "stop"}
 
-        async for sse in self.transport.stream_sse("/responses", payload, cancel=cancel):
+        def reset_attempt() -> None:
+            text_chunks.clear()
+            reasoning_chunks.clear()
+            calls_by_key.clear()
+            ordered_keys.clear()
+            state_box.update({"usage": TokenUsage(), "finish_reason": "stop"})
+
+        async for sse in self.transport.stream_sse(
+            "/responses",
+            payload,
+            cancel=cancel,
+            is_committed=lambda: bool(text_chunks),
+            on_retry=reset_attempt,
+        ):
             if sse.data == "[DONE]":
                 break
             event = _safe_json(sse.data)
@@ -184,10 +197,21 @@ class OpenAIProvider:
         text_chunks: list[str] = []
         reasoning_chunks: list[str] = []
         calls_by_idx: dict[int, dict[str, str]] = {}
-        usage = TokenUsage()
-        finish_reason = "stop"
+        state_box: dict[str, Any] = {"usage": TokenUsage(), "finish_reason": "stop"}
 
-        async for sse in self.transport.stream_sse("/chat/completions", payload, cancel=cancel):
+        def reset_attempt() -> None:
+            text_chunks.clear()
+            reasoning_chunks.clear()
+            calls_by_idx.clear()
+            state_box.update({"usage": TokenUsage(), "finish_reason": "stop"})
+
+        async for sse in self.transport.stream_sse(
+            "/chat/completions",
+            payload,
+            cancel=cancel,
+            is_committed=lambda: bool(text_chunks),
+            on_retry=reset_attempt,
+        ):
             if sse.data == "[DONE]":
                 break
             event = _safe_json(sse.data)
@@ -196,13 +220,13 @@ class OpenAIProvider:
             if isinstance(event.get("error"), Mapping):
                 raise ProviderError(str(event["error"]))
             if isinstance(event.get("usage"), Mapping):
-                usage = _parse_usage(event["usage"])
+                state_box["usage"] = _parse_usage(event["usage"])
             choices = event.get("choices")
             if not isinstance(choices, list) or not choices:
                 continue
             choice = choices[0]
             if choice.get("finish_reason"):
-                finish_reason = str(choice["finish_reason"])
+                state_box["finish_reason"] = str(choice["finish_reason"])
             delta = choice.get("delta")
             if not isinstance(delta, Mapping):
                 continue
@@ -229,8 +253,8 @@ class OpenAIProvider:
         return ProviderResponse(
             text="".join(text_chunks),
             tool_calls=tool_calls,
-            usage=usage,
-            finish_reason="tool_calls" if tool_calls else finish_reason,
+            usage=state_box["usage"],
+            finish_reason="tool_calls" if tool_calls else str(state_box["finish_reason"]),
             metadata=meta,
         )
 
