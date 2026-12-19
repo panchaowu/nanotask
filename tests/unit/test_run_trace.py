@@ -97,7 +97,7 @@ async def test_coding_read_only_preset_inspects_own_store(tmp_path: Path, explic
         ProviderResponse(tool_calls=[ToolCall(id="trace", name="inspect_run_trace", arguments={})]),
         ProviderResponse(text="done"),
     ])
-    harness = coding_harness(tmp_path, provider=provider, store=store, read_only=True)
+    harness = coding_harness(tmp_path, provider=provider, store=store, read_only=True, self_dev_enabled=True)
     impl = harness.engine.tools.get("inspect_run_trace")
     assert impl is not None and impl.spec.read_only
     if store is not None:
@@ -130,7 +130,7 @@ async def test_tool_reads_persisted_same_thread_runs_but_not_other_threads(tmp_p
         ProviderResponse(text="done"),
     ])
     with closing(SQLiteStore(db_path)) as store:
-        harness = coding_harness(tmp_path, provider=provider, store=store)
+        harness = coding_harness(tmp_path, provider=provider, store=store, self_dev_enabled=True)
         await harness.run("inspect", run_id="run_current", thread_id="thread_current")
         events = await store.list_events("run_current")
         assert len(await store.list_events("run_prior")) == 2

@@ -82,35 +82,8 @@ class GitIsoPack:
                 ctx.emit_artifact(Artifact(kind="diff", title=f"git diff {path or 'workspace'}", data={"diff": diff_text}))
             return ToolResult.ok(diff_text, name="git_diff")
 
-        @tool(
-            name="git_checkpoint",
-            description="Create a non-intrusive git snapshot ref (git stash create) covering tracked changes.",
-        )
-        async def git_checkpoint(label: str = "checkpoint") -> ToolResult:
-            res = await target.exec_command(["git", "stash", "create", label], timeout=20.0)
-            if res.exit_code != 0:
-                return ToolResult.error(res.stderr or "git checkpoint failed", name="git_checkpoint")
-            ref = res.stdout.strip()
-            if not ref:
-                head = await target.exec_command(["git", "rev-parse", "HEAD"], timeout=10.0)
-                return ToolResult.ok(f"clean_head:{head.stdout.strip()}", name="git_checkpoint")
-            return ToolResult.ok(ref, name="git_checkpoint")
-
-        @tool(
-            name="git_rollback",
-            description="Restore tracked files to a previously created git checkpoint commit or HEAD.",
-        )
-        async def git_rollback(ref: str = "HEAD") -> ToolResult:
-            clean_ref = ref.removeprefix("clean_head:").strip() or "HEAD"
-            res = await target.exec_command(["git", "checkout", clean_ref, "--", "."], timeout=20.0)
-            if res.exit_code != 0:
-                return ToolResult.error(res.stderr or "git rollback failed", name="git_rollback")
-            return ToolResult.ok(f"Rolled back tracked files to {clean_ref}", name="git_rollback")
-
         registrar.add_tool(git_status)
         registrar.add_tool(git_diff)
-        registrar.add_tool(git_checkpoint)
-        registrar.add_tool(git_rollback)
 
         if self.non_git_backup_dir is not None:
             registrar.add_hook(PreWriteBackupHook(target, self.non_git_backup_dir))

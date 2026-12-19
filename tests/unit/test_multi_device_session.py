@@ -98,7 +98,7 @@ async def test_single_session_cross_device_mac_to_ios_workflow(tmp_path: Path) -
             tool_calls=[
                 ToolCall(
                     id="c3",
-                    name="host_write",
+                    name="write",
                     arguments={"host": "mac", "path": "hook.js", "content": "console.log('from-mac');\n"},
                 ),
             ],
@@ -121,7 +121,7 @@ async def test_single_session_cross_device_mac_to_ios_workflow(tmp_path: Path) -
         ProviderResponse(
             text="",
             tool_calls=[
-                ToolCall(id="c5", name="host_read", arguments={"host": "ios", "path": "deployed/hook.js"}),
+                ToolCall(id="c5", name="read", arguments={"host": "ios", "path": "deployed/hook.js"}),
             ],
         ),
         ProviderResponse(text="Connected mac & ios, edited hook.js on mac, transferred to ios and verified."),
@@ -151,9 +151,9 @@ async def test_single_session_cross_device_mac_to_ios_workflow(tmp_path: Path) -
         host_directory=directory,
     )
     ro_tools = set(ro_harness.engine.tools.names())
-    assert {"host_list", "host_connect", "host_list_dir", "host_read"} <= ro_tools
-    assert "host_exec" not in ro_tools
-    assert "host_write" not in ro_tools
+    assert {"host_list", "host_connect", "list_dir", "read"} <= ro_tools
+    assert "process" not in ro_tools
+    assert "write" not in ro_tools
     assert "host_transfer" not in ro_tools
 
 
@@ -180,10 +180,13 @@ async def test_hub_wires_multi_device_tools_and_fuzzy_resolution(tmp_path: Path)
     assert {
         "host_list",
         "host_connect",
-        "host_list_dir",
-        "host_read",
-        "host_write",
-        "host_exec",
+        "list_dir",
+        "read",
+        "write",
+        "exec",
+        "edit",
+        "glob",
+        "grep",
         "host_transfer",
     } <= tools
 

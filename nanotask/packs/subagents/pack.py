@@ -110,7 +110,7 @@ class SubagentRegistry:
         rec = self.children.get(child_run_id)
         if rec is None:
             raise KeyError(f"unknown child_run_id: {child_run_id}")
-        rec.cancel.cancel("cancelled via subagent_cancel")
+        rec.cancel.cancel("cancelled via subagent")
         if rec.task is not None and not rec.task.done():
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await asyncio.wait_for(asyncio.shield(rec.task), timeout=3.0)
@@ -277,11 +277,11 @@ class SubagentPack:
         targets: list[ManagedSubagent]
         if cid:
             rec = self.registry.children.get(cid)
-            if rec is None:
+            if rec is None or (ctx and rec.thread_id != ctx.state.thread_id):
                 return ToolResult.error(
                     f"unknown child_run_id: {cid}",
                     call_id=ctx.call_id if ctx else "",
-                    name="subagent_wait",
+                    name="subagent",
                 )
             targets = [rec]
         else:
@@ -299,7 +299,7 @@ class SubagentPack:
                         ensure_ascii=False,
                     ),
                     call_id=ctx.call_id if ctx else "",
-                    name="subagent_wait",
+                    name="subagent",
                 )
 
         pending = [r.task for r in targets if r.task is not None and not r.task.done()]
@@ -316,7 +316,7 @@ class SubagentPack:
                 ensure_ascii=False,
             ),
             call_id=ctx.call_id if ctx else "",
-            name="subagent_wait",
+            name="subagent",
         )
 
     def register(self, registrar: PackRegistrar) -> None:
@@ -353,50 +353,33 @@ class SubagentPack:
             )
 
         @tool(
-            name="subagent_list",
-            description="List all sync & async subagents spawned in the current session with live status, role, host, model, and progress.",
-            read_only=True,
+            name="subagent",
+            description=("Manage child runs: list, status, wait, or cancel. "
+                         "Supply child_run_id for status/cancel; wait without it waits for all."),
         )
-        async def subagent_list(ctx: ToolContext | None = None) -> str:
-            tid = ctx.state.thread_id if ctx else ""
-            items = [r.snapshot(include_full_text=False) for r in pack.registry.list_for_thread(tid)]
-            return json.dumps(items, ensure_ascii=False, indent=2)
-
-        @tool(
-            name="subagent_status",
-            description="Check the live status and output of a specific subagent by child_run_id.",
-            read_only=True,
-        )
-        async def subagent_status(child_run_id: str) -> str:
-            rec = pack.registry.children.get(child_run_id.strip())
-            if rec is None:
-                return json.dumps({"error": f"unknown child_run_id: {child_run_id}"})
-            return json.dumps(rec.snapshot(include_full_text=True), ensure_ascii=False, indent=2)
-
-        @tool(
-            name="subagent_wait",
-            description="Wait for a specific async background subagent (or all running background subagents if child_run_id is empty) to finish and return full results.",
-            read_only=True,
-        )
-        async def subagent_wait(
-            child_run_id: str = "",
-            timeout: float = 120.0,
+        async def subagent(
+            action: str, child_run_id: str = "", timeout: float = 120.0,
             ctx: ToolContext | None = None,
-        ) -> ToolResult:
-            return await pack._handle_wait(child_run_id=child_run_id, timeout=timeout, ctx=ctx)
-
-        @tool(
-            name="subagent_cancel",
-            description="Cancel a specific running async subagent without affecting the parent conversation.",
-        )
-        async def subagent_cancel(child_run_id: str) -> str:
-            snap = await pack.registry.cancel_one(child_run_id.strip())
-            return json.dumps(snap, ensure_ascii=False)
+        ) -> str | ToolResult:
+            child_id = child_run_id.strip()
+            if action == "list":
+                tid = ctx.state.thread_id if ctx else ""
+                items = [r.snapshot(include_full_text=False) for r in pack.registry.list_for_thread(tid)]
+                return json.dumps(items, ensure_ascii=False, indent=2)
+            if action == "wait":
+                return await pack._handle_wait(child_run_id=child_id, timeout=timeout, ctx=ctx)
+            if action not in {"status", "cancel"}:
+                return ToolResult.error("Use action=list|status|wait|cancel", name="subagent")
+            if not child_id:
+                return ToolResult.error("child_run_id is required", name="subagent")
+            rec = pack.registry.children.get(child_id)
+            if rec is None or (ctx and rec.thread_id != ctx.state.thread_id):
+                return ToolResult.error(f"unknown child_run_id: {child_id}", name="subagent")
+            snap = (rec.snapshot(include_full_text=True) if action == "status"
+                    else await pack.registry.cancel_one(child_id))
+            return json.dumps(snap, ensure_ascii=False, indent=2)
 
         registrar.add_tool(spawn_subagent)
-        registrar.add_tool(subagent_list)
-        registrar.add_tool(subagent_status)
-        registrar.add_tool(subagent_wait)
-        registrar.add_tool(subagent_cancel)
+        registrar.add_tool(subagent)
         if self._owns_registry:
             registrar.on_close(pack.registry.close_all)

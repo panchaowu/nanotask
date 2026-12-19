@@ -49,6 +49,25 @@ class _OffloadHook(BaseHook):
         return HookDecision.modify(offloaded, reason="offloaded oversized output to artifact file")
 
 
+class AskHumanHook(BaseHook):
+    name = "ask_human"
+    priority = 80
+
+    async def before_tool(self, state: RunState, call: ToolCall) -> HookDecision:
+        if call.name != "ask_human":
+            return HookDecision.allow()
+        question = call.arguments.get("question")
+        options = call.arguments.get("options")
+        if not isinstance(question, str) or not question.strip():
+            return HookDecision.deny("A non-empty question is required.")
+        if options is not None and (not isinstance(options, list) or not all(isinstance(o, str) for o in options)):
+            return HookDecision.deny("options must be a list of strings.")
+        reason = question.strip()
+        if options:
+            reason += "\n" + "\n".join(f"{i}. {option}" for i, option in enumerate(options, 1))
+        return HookDecision.need_human(reason)
+
+
 class ContextPack:
     name = "context"
     version = "2.1.0"
@@ -66,6 +85,7 @@ class ContextPack:
         tail_turns: int = 3,
         extra_slots: Sequence[str] = (),
         allow_self_manage: bool = True,
+        legacy_tools: bool = False,
         compaction_provider: Provider | None = None,
     ) -> None:
         self.artifacts_dir = Path(artifacts_dir) if artifacts_dir is not None else None
@@ -73,6 +93,7 @@ class ContextPack:
         self.extra_slots = tuple(extra_slots)
         self.tail_turns = tail_turns
         self.allow_self_manage = allow_self_manage
+        self.legacy_tools = legacy_tools
         self.assembler = CacheFirstContextAssembler(
             context_window_tokens=context_window_tokens,
             soft_clear_ratio=soft_clear_ratio,
@@ -86,6 +107,13 @@ class ContextPack:
 
     def register(self, registrar: PackRegistrar) -> None:
         registrar.set_context_assembler(self.assembler)
+
+        @tool(name="ask_human", description="Pause for a user decision on a genuine ambiguity. Options are optional.")
+        async def ask_human(question: str, options: list[str] | None = None) -> ToolResult:
+            return ToolResult.error("The ask_human hook must handle this call.", name="ask_human")
+
+        registrar.add_tool(ask_human)
+        registrar.add_hook(AskHumanHook())
 
         if self.artifacts_dir is not None:
             offloader = OutputOffloader(
@@ -227,8 +255,9 @@ class ContextPack:
 
         registrar.add_tool(mission_update)
         registrar.add_tool(search_run_archive)
-        registrar.add_tool(pin_fact)
-        registrar.add_tool(context_checkpoint)
+        if self.legacy_tools:
+            registrar.add_tool(pin_fact)
+            registrar.add_tool(context_checkpoint)
 
 
 def _emit_compaction(ctx: ToolContext, *, source: str) -> None:

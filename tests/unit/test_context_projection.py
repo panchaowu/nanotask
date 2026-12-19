@@ -33,7 +33,9 @@ async def test_context_tools_project_live_and_replay() -> None:
         ),
         ProviderResponse(text="Done", usage=TokenUsage(output_tokens=10)),
     ])
-    harness = HarnessBuilder().with_provider(provider).with_pack(ContextPack(context_window_tokens=4096)).build()
+    harness = HarnessBuilder().with_provider(provider).with_pack(
+        ContextPack(context_window_tokens=4096, legacy_tools=True)
+    ).build()
     live = UIProjection()
     observed: list[tuple[str, list[str], int]] = []
 

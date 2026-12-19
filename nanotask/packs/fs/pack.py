@@ -2,7 +2,19 @@
 
 from __future__ import annotations
 
-from nanotask.core import Artifact, ExecutionTarget, PackRegistrar, ToolContext, ToolResult, tool
+from base64 import b64encode
+from collections.abc import Callable
+from pathlib import PurePath
+
+from nanotask.core import (
+    Artifact,
+    ExecutionTarget,
+    ImagePart,
+    PackRegistrar,
+    ToolContext,
+    ToolResult,
+    tool,
+)
 from nanotask.packs.fs.apply import apply_patch
 from nanotask.packs.fs.patch import unified_diff
 from nanotask.platform.grep import grep_target
@@ -13,9 +25,20 @@ class FsPack:
     version = "2.0.0"
     dependencies: tuple[str, ...] = ()
 
-    def __init__(self, target: ExecutionTarget, *, read_only: bool = False) -> None:
+    def __init__(
+        self, target: ExecutionTarget, *, read_only: bool = False,
+        target_resolver: Callable[[str], ExecutionTarget] | None = None,
+    ) -> None:
         self.target = target
         self.read_only = read_only
+        self.target_resolver = target_resolver
+
+    def _target(self, host: str) -> ExecutionTarget:
+        if not host:
+            return self.target
+        if self.target_resolver is None:
+            raise ValueError(f"No target resolver configured for host {host!r}")
+        return self.target_resolver(host)
 
     def register(self, registrar: PackRegistrar) -> None:
         self._register_read_tools(registrar)
@@ -23,11 +46,9 @@ class FsPack:
             self._register_write_tools(registrar)
 
     def _register_read_tools(self, registrar: PackRegistrar) -> None:
-        target = self.target
-
         @tool(name="read", description="Read a text file with optional 1-based line offset and limit.", read_only=True, idempotent=True)
-        async def read_file(path: str, offset: int = 1, limit: int = 200) -> str:
-            raw = await target.read_bytes(path)
+        async def read_file(path: str, offset: int = 1, limit: int = 200, host: str = "") -> str:
+            raw = await self._target(host).read_bytes(path)
             lines = raw.decode("utf-8", errors="replace").splitlines()
             start = max(0, offset - 1)
             end = start + max(1, limit)
@@ -38,34 +59,52 @@ class FsPack:
             return rendered
 
         @tool(name="list_dir", description="List files and subdirectories in a workspace directory.", read_only=True, idempotent=True)
-        async def list_dir(path: str = ".") -> str:
-            entries = await target.list_dir(path)
+        async def list_dir(path: str = ".", host: str = "") -> str:
+            entries = await self._target(host).list_dir(path)
             return "\n".join(
                 f"{'d' if e.is_dir else 'f'} {e.size:>8d} {e.path}" for e in entries
             ) or "(empty directory)"
 
         @tool(name="glob", description="Find files matching a glob pattern inside the workspace.", read_only=True, idempotent=True)
-        async def glob_files(pattern: str, root: str = ".") -> str:
-            matches = await target.glob(pattern, root=root)
+        async def glob_files(pattern: str, root: str = ".", host: str = "") -> str:
+            matches = await self._target(host).glob(pattern, root=root)
             return "\n".join(matches[:500]) or "(no matches)"
 
         @tool(name="grep", description="Search regex pattern across text files in the workspace.", read_only=True, idempotent=True)
         async def grep_files(
             pattern: str, glob_pattern: str = "*", max_matches: int = 100, root: str = ".",
-            ctx: ToolContext | None = None,
+            host: str = "", ctx: ToolContext | None = None,
         ) -> str:
-            return await grep_target(target, pattern, glob_pattern, max_matches, root=root, cancel=ctx.cancel if ctx else None)
+            return await grep_target(self._target(host), pattern, glob_pattern, max_matches, root=root, cancel=ctx.cancel if ctx else None)
 
+        @tool(name="view_image", description="View a PNG, JPEG, GIF, or WebP file up to 10 MiB, optionally on a configured host.", read_only=True)
+        async def view_image(path: str, host: str = "") -> ToolResult:
+            formats = {".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".gif": "gif", ".webp": "webp"}
+            fmt = formats.get(PurePath(path).suffix.lower())
+            if fmt is None:
+                return ToolResult.error("Unsupported image extension", name="view_image")
+            limit = 10 * 1024 * 1024
+            target = self._target(host)
+            raw = await target.read_bytes(path, max_bytes=limit + 1)
+            if len(raw) > limit:
+                return ToolResult.error("Image exceeds 10 MiB", name="view_image")
+            signatures = {"png": (b"\x89PNG\r\n\x1a\n",), "jpeg": (b"\xff\xd8\xff",), "gif": (b"GIF87a", b"GIF89a"), "webp": (b"RIFF",)}
+            if not raw.startswith(signatures[fmt]) or (fmt == "webp" and raw[8:12] != b"WEBP"):
+                return ToolResult.error("Image header does not match its extension", name="view_image")
+            summary = f"Image {path} on {target.name} ({len(raw)} bytes)"
+            image = ImagePart(path=path, mime_type=f"image/{fmt}", summary=summary, data_b64=b64encode(raw).decode("ascii"))
+            return ToolResult.ok(summary, name="view_image", parts=(image,))
+
+        registrar.add_tool(view_image)
         registrar.add_tool(read_file)
         registrar.add_tool(list_dir)
         registrar.add_tool(glob_files)
         registrar.add_tool(grep_files)
 
     def _register_write_tools(self, registrar: PackRegistrar) -> None:
-        target = self.target
-
         @tool(name="write", description="Create or overwrite a UTF-8 text file in the workspace.")
-        async def write_file(path: str, content: str, ctx: ToolContext) -> ToolResult:
+        async def write_file(path: str, content: str, host: str = "", *, ctx: ToolContext) -> ToolResult:
+            target = self._target(host)
             before = ""
             st = await target.stat(path)
             if st.exists and st.is_file:
@@ -78,8 +117,9 @@ class FsPack:
 
         @tool(name="edit", description="Replace an exact unique string in a file.")
         async def edit_file(
-            path: str, old_string: str, new_string: str, replace_all: bool = False, ctx: ToolContext | None = None
+            path: str, old_string: str, new_string: str, replace_all: bool = False, host: str = "", ctx: ToolContext | None = None
         ) -> ToolResult:
+            target = self._target(host)
             before = (await target.read_bytes(path)).decode("utf-8")
             count = before.count(old_string)
             if count == 0:
@@ -104,21 +144,21 @@ class FsPack:
             ),
             parameters={
                 "type": "object", "additionalProperties": False, "required": ["patch"],
-                "properties": {"path": {"type": "string"}, "patch": {"type": "string"}},
+                "properties": {"path": {"type": "string"}, "patch": {"type": "string"}, "host": {"type": "string", "default": ""}},
             },
         )
-        async def patch_file(path: str = "", patch: str = "", ctx: ToolContext | None = None) -> ToolResult:
+        async def patch_file(path: str = "", patch: str = "", host: str = "", ctx: ToolContext | None = None) -> ToolResult:
             # Keep path, patch positional order for legacy single-file callers.
-            return await apply_patch(target, path, patch, ctx)
+            return await apply_patch(self._target(host), path, patch, ctx)
 
         @tool(name="move", description="Move or rename a file within the workspace.")
-        async def move_file(src: str, dst: str) -> str:
-            await target.move_path(src, dst)
+        async def move_file(src: str, dst: str, host: str = "") -> str:
+            await self._target(host).move_path(src, dst)
             return f"Moved {src} -> {dst}"
 
         @tool(name="delete", description="Delete a file or empty directory within the workspace.")
-        async def delete_file(path: str) -> str:
-            await target.delete_path(path)
+        async def delete_file(path: str, host: str = "") -> str:
+            await self._target(host).delete_path(path)
             return f"Deleted {path}"
 
         registrar.add_tool(write_file)

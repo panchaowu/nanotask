@@ -1,4 +1,4 @@
-"""Tests for Phase 1+2+3 Self-Iteration (AGENTS.md rules, read_lints, todo_write, Worktree+Verify+Apply, supervised reload) and transport/snapshot fixes."""
+"""Tests for Phase 1+2+3 Self-Iteration (AGENTS.md rules, read_lints, mission_update, Worktree+Verify+Apply, supervised reload) and transport/snapshot fixes."""
 
 from __future__ import annotations
 
@@ -70,7 +70,7 @@ async def test_git_snapshot_preview_gives_clear_error_when_workspace_is_not_git(
         await mgr.preview_restore(LocalTarget(non_git_ws), rec.snapshot_id)
 
 
-async def test_workspace_agents_md_rules_todo_write_and_read_lints(tmp_path: Path) -> None:
+async def test_workspace_agents_md_rules_mission_update_and_read_lints(tmp_path: Path) -> None:
     (tmp_path / "AGENTS.md").write_text("# Project Rules\nAlways keep functions small.\n", encoding="utf-8")
     rules_dir = tmp_path / ".nanotask" / "rules"
     rules_dir.mkdir(parents=True)
@@ -89,12 +89,9 @@ async def test_workspace_agents_md_rules_todo_write_and_read_lints(tmp_path: Pat
             tool_calls=[
                 ToolCall(
                     id="c1",
-                    name="todo_write",
+                    name="mission_update",
                     arguments={
-                        "items": [
-                            {"id": "1", "content": "Inspect bad.py", "status": "completed"},
-                            {"id": "2", "content": "Fix unused import", "status": "in_progress"},
-                        ]
+                        "phases": '[{"title":"Inspect bad.py","status":"completed"},{"title":"Fix unused import","status":"in_progress"}]'
                     },
                 ),
                 ToolCall(id="c2", name="read_lints", arguments={"paths": ["bad.py"]}),
@@ -109,7 +106,7 @@ async def test_workspace_agents_md_rules_todo_write_and_read_lints(tmp_path: Pat
     assert "[Workspace Rule: .nanotask/rules/style.md]" in harness.system_prompt
     assert "search_skills" in set(harness.engine.tools.names())
     assert "read_lints" in set(harness.engine.tools.names())
-    assert "todo_write" in set(harness.engine.tools.names())
+    assert "mission_update" in set(harness.engine.tools.names())
 
     hub = ControlPlaneHub(
         harness=harness,
@@ -121,9 +118,8 @@ async def test_workspace_agents_md_rules_todo_write_and_read_lints(tmp_path: Pat
     assert res.status.value == "completed"
 
     run_view = hub.projection.snapshot.runs["run_t1"]
-    assert len(run_view.todos) == 2
-    assert run_view.todos[0].status == "completed"
-    assert run_view.todos[1].content == "Fix unused import"
+    assert not run_view.todos
+    assert "todo_write" not in harness.engine.tools.names()
     lint_tc = next(tc for tc in run_view.tool_calls if tc.name == "read_lints")
     lint_report = json.loads(lint_tc.output)
     assert lint_report["ok"] is False
@@ -218,10 +214,11 @@ async def test_conditional_tool_mounting_and_opt_in_selfdev_toggle(tmp_path: Pat
         hosts=HostRegistry([HostConfig(id="local", mode="local", workspace=str(non_git))], discover_ssh_config=False),
     )
     tools1 = set(hub1._harness_for_host("local").engine.tools.names())
-    assert {"read_lints", "todo_write"} <= tools1
+    assert {"read_lints", "mission_update"} <= tools1
     assert "worktree" not in tools1
     assert "selfdev_reload" not in tools1
     assert "host_list" not in tools1
+    assert not {"git_status", "git_diff", "inspect_run_trace", "todo_write"} & tools1
 
     # 2. Git workspace with default self_dev_enabled=False -> gets unified `worktree`, NOT `selfdev_reload`
     db2 = tmp_path / "db2.sqlite"
@@ -232,7 +229,7 @@ async def test_conditional_tool_mounting_and_opt_in_selfdev_toggle(tmp_path: Pat
         hosts=HostRegistry([HostConfig(id="local", mode="local", workspace=str(git_ws))], discover_ssh_config=False),
     )
     tools2 = set(hub2._harness_for_host("local").engine.tools.names())
-    assert "worktree" in tools2
+    assert {"worktree", "git_status", "git_diff"} <= tools2
     assert "selfdev_reload" not in tools2
     assert "selfdev_start" not in tools2
 

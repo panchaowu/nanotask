@@ -1,12 +1,22 @@
-"""ShellPack: foreground shell/argv execution on any ExecutionTarget + local background processes."""
+"""Foreground execution on any ExecutionTarget and local background processes."""
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
+from typing import Protocol
 
 from nanotask.core import ExecutionTarget, PackRegistrar, ToolContext, ToolResult, tool
 from nanotask.packs.shell.manager import BackgroundProcessManager
+
+
+class ExecRecorder(Protocol):
+    def record_exec_start(self, host_id: str, command: str, cwd: str) -> str | None: ...
+
+    def record_exec_finish(
+        self, task_id: str, *, exit_code: int, stdout: str, stderr: str, timed_out: bool,
+    ) -> None: ...
 
 
 class ShellPack:
@@ -21,121 +31,99 @@ class ShellPack:
         default_timeout: float = 60.0,
         max_timeout: float = 600.0,
         logs_dir: str | Path | None = None,
+        target_resolver: Callable[[str], ExecutionTarget] | None = None,
+        exec_recorder: ExecRecorder | None = None,
     ) -> None:
         self.target = target
         self.default_timeout = default_timeout
         self.max_timeout = max_timeout
         self.bg = BackgroundProcessManager(logs_dir) if logs_dir is not None else None
+        self.target_resolver = target_resolver
+        self.exec_recorder = exec_recorder
 
     async def _run_and_record(
-        self,
-        command: str | list[str],
-        *,
-        cwd: str,
-        timeout: float,
-        tool_name: str,
-        ctx: ToolContext | None,
+        self, command: str, *, cwd: str, timeout: float, ctx: ToolContext | None, host: str,
     ) -> ToolResult:
+        target = self.target
+        if host:
+            if self.target_resolver is None:
+                raise ValueError(f"No target resolver configured for host {host!r}")
+            target = self.target_resolver(host)
         bounded = max(1.0, min(float(timeout), self.max_timeout))
-        cmd_label = command if isinstance(command, str) else " ".join(command)
-        fg_id = (
-            self.bg.record_foreground_start(cmd_label, cwd=cwd)
-            if self.bg is not None
-            else None
-        )
+        recorder = self.exec_recorder
+        if recorder is not None and (host or self.bg is None):
+            fg_id, finish = recorder.record_exec_start(target.name, command, cwd), recorder.record_exec_finish
+        elif self.bg is not None:
+            label = f"[{target.name}] {command}" if host else command
+            fg_id = self.bg.record_foreground_start(label, cwd=cwd)
+            finish = self.bg.record_foreground_finish
+        else:
+            fg_id, finish = None, None
         try:
-            res = await self.target.exec_command(
-                command,
-                cwd=cwd,
-                timeout=bounded,
-                cancel=ctx.cancel if ctx else None,
+            res = await target.exec_command(
+                command, cwd=cwd, timeout=bounded, cancel=ctx.cancel if ctx else None,
             )
         except BaseException as exc:
-            if self.bg is not None and fg_id is not None:
-                self.bg.record_foreground_finish(
-                    fg_id, exit_code=-1, stdout="", stderr=str(exc), timed_out=False
-                )
+            if finish is not None and fg_id is not None:
+                finish(fg_id, exit_code=-1, stdout="", stderr=str(exc), timed_out=False)
             raise
-        if self.bg is not None and fg_id is not None:
-            self.bg.record_foreground_finish(
-                fg_id,
-                exit_code=res.exit_code,
-                stdout=res.stdout,
-                stderr=res.stderr,
-                timed_out=res.timed_out,
-            )
-        body = _format_cmd_result(
-            res.exit_code, res.stdout, res.stderr, res.timed_out, res.duration_seconds
-        )
-        if res.timed_out or res.exit_code != 0:
-            return ToolResult.error(body, call_id=ctx.call_id if ctx else "", name=tool_name)
-        return ToolResult.ok(body, call_id=ctx.call_id if ctx else "", name=tool_name)
+        if finish is not None and fg_id is not None:
+            finish(fg_id, exit_code=res.exit_code, stdout=res.stdout, stderr=res.stderr, timed_out=res.timed_out)
+        body = _format_cmd_result(res.exit_code, res.stdout, res.stderr, res.timed_out, res.duration_seconds)
+        if host:
+            body = f"host={target.name} {body}"
+        result = ToolResult.error if res.timed_out or res.exit_code != 0 else ToolResult.ok
+        return result(body, call_id=ctx.call_id if ctx else "", name="exec")
 
     def register(self, registrar: PackRegistrar) -> None:
-        target = self.target
         default_timeout = self.default_timeout
 
-        @tool(name="exec", description="Run a shell command in the target workspace with model-chosen timeout.")
+        @tool(name="exec", description="Run a shell command on the default target or a configured host.")
         async def exec_shell(
-            command: str,
-            cwd: str = ".",
-            timeout: float = default_timeout,
-            ctx: ToolContext | None = None,
+            command: str, cwd: str = ".", timeout: float = default_timeout,
+            host: str = "", ctx: ToolContext | None = None,
         ) -> ToolResult:
-            return await self._run_and_record(
-                command, cwd=cwd, timeout=timeout, tool_name="exec", ctx=ctx
-            )
-
-        @tool(name="exec_argv", description="Run an executable directly with explicit argument list (no shell interpolation).")
-        async def exec_argv(
-            argv: list[str],
-            cwd: str = ".",
-            timeout: float = default_timeout,
-            ctx: ToolContext | None = None,
-        ) -> ToolResult:
-            return await self._run_and_record(
-                argv, cwd=cwd, timeout=timeout, tool_name="exec_argv", ctx=ctx
-            )
+            return await self._run_and_record(command, cwd=cwd, timeout=timeout, ctx=ctx, host=host)
 
         registrar.add_tool(exec_shell)
-        registrar.add_tool(exec_argv)
-
         if self.bg is None:
             return
-
         bg = self.bg
 
-        @tool(name="process_start", description="Start a detached background command and return its process_id.")
-        async def process_start(command: str, cwd: str = ".") -> str:
-            base = Path(target.workspace)
-            work = (base / cwd).resolve() if cwd != "." else base
-            job = await bg.start(command, cwd=work)
-            return json.dumps(job.snapshot(), ensure_ascii=False)
+        @tool(
+            name="process",
+            description="Manage local background processes: start (command/cwd), output (process_id), list, or kill (process_id).",
+        )
+        async def process(
+            action: str, command: str = "", cwd: str = ".", process_id: str = "",
+            max_bytes: int = 16_384, reset: bool = False,
+        ) -> str | ToolResult:
+            payload: object
+            if action == "start":
+                if not command.strip():
+                    return ToolResult.error("command is required", name="process")
+                base = Path(self.target.workspace).resolve()
+                work = (base / cwd).resolve()
+                if not work.is_relative_to(base):
+                    return ToolResult.error("cwd must be inside the workspace", name="process")
+                payload = (await bg.start(command, cwd=work)).snapshot()
+            elif action == "list":
+                payload = bg.list_jobs()
+            elif action in {"output", "kill"}:
+                if not process_id.strip():
+                    return ToolResult.error("process_id is required", name="process")
+                payload = (bg.read_output(process_id, max_bytes=max_bytes, reset=reset)
+                           if action == "output" else await bg.kill(process_id))
+            else:
+                return ToolResult.error("Use action=start|output|list|kill", name="process")
+            return json.dumps(payload, ensure_ascii=False)
 
-        @tool(name="process_output", description="Read paged output from a background process.", read_only=True)
-        async def process_output(process_id: str, max_bytes: int = 16_384, reset: bool = False) -> str:
-            return json.dumps(bg.read_output(process_id, max_bytes=max_bytes, reset=reset), ensure_ascii=False)
-
-        @tool(name="process_list", description="List managed background processes.", read_only=True)
-        async def process_list() -> str:
-            return json.dumps(bg.list_jobs(), ensure_ascii=False)
-
-        @tool(name="process_kill", description="Terminate a background process and its entire child tree.")
-        async def process_kill(process_id: str) -> str:
-            return json.dumps(await bg.kill(process_id), ensure_ascii=False)
-
-        registrar.add_tool(process_start)
-        registrar.add_tool(process_output)
-        registrar.add_tool(process_list)
-        registrar.add_tool(process_kill)
+        registrar.add_tool(process)
         registrar.on_close(bg.close)
 
 
-def _format_cmd_result(
-    exit_code: int, stdout: str, stderr: str, timed_out: bool, duration: float
-) -> str:
-    header = f"exit_code={exit_code} timed_out={timed_out} duration={duration:.2f}s"
-    parts = [header]
+def _format_cmd_result(exit_code: int, stdout: str, stderr: str, timed_out: bool, duration: float) -> str:
+    parts = [f"exit_code={exit_code} timed_out={timed_out} duration={duration:.2f}s"]
     if stdout:
         parts.append(f"[stdout]\n{stdout}")
     if stderr:

@@ -154,6 +154,14 @@ export function describeTool(name: string, args: ToolArgs, output?: string, isEr
       return { ...base, kind: "move", title: `Move ${target}`, activity: `Moving ${target}`, path: str("dst") };
     }
     case "delete": return { ...base, kind: "delete", title: `Delete ${path || "path"}`, activity: `Deleting ${path || "path"}` };
+    case "process": {
+      const action = str("action");
+      if (action === "start" || action === "output" || action === "kill") {
+        return terminalDisplay(`process_${action}`, args, output ?? "", host);
+      }
+      const title = action === "list" ? "List processes" : "Manage processes";
+      return { ...base, kind: "terminal", title, activity: title, terminal: { command: "", cwd: "", sections: output ? [{ label: "[processes]", text: output }] : [] } };
+    }
     case "exec": case "exec_argv": case "host_exec": case "process_start": case "process_output": case "process_kill":
       return terminalDisplay(name, args, output ?? "", host);
     case "grep": case "glob": case "list_dir": case "host_list_dir": {
@@ -184,6 +192,19 @@ export function describeTool(name: string, args: ToolArgs, output?: string, isEr
       }
       return { ...base, kind: directory ? "directory" : "search", title: `${verb} ${target}`, activity: `${directory ? "Listing" : "Searching"} ${target}${host ? ` on ${host}` : ""}`, rows, note };
     }
+    case "subagent": {
+      const action = str("action");
+      const verb = action === "list" ? "List subagents" : action === "status" ? "Subagent status" : action === "wait" ? "Wait for subagents" : action === "cancel" ? "Cancel subagent" : "Manage subagents";
+      const child = str("child_run_id");
+      if (child) badges.push({ text: child });
+      return { ...base, kind: "agent", title: verb, activity: child ? `${verb}: ${child}` : verb };
+    }
+    case "view_image":
+      return { ...base, kind: "other", title: `View image ${file}`, activity: `Viewing image ${file}`, path };
+    case "ask_human":
+      return { ...base, kind: "other", title: `Ask user: ${str("question")}`, activity: "Waiting for user input" };
+    case "web_fetch":
+      return { ...base, kind: "other", title: `Fetch ${str("url")}`, activity: `Fetching ${str("url")}` };
     case "spawn_subagent": {
       const role = str("role") || "worker";
       return { ...base, kind: "agent", title: `Subagent [${role}]${args.background === true ? " (async)" : ""}`, activity: `Spawning subagent [${role}]` };

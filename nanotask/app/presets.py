@@ -31,7 +31,9 @@ from nanotask.packs import (
     SubagentPack,
     SubagentRegistry,
 )
-from nanotask.platform import LocalTarget, local_shell_info, resolve_app_paths
+from nanotask.packs.shell import ExecRecorder
+from nanotask.packs.web import WebPack
+from nanotask.platform import LocalTarget, SSHTarget, local_shell_info, resolve_app_paths
 from nanotask.storage import InMemoryStore
 
 
@@ -97,7 +99,7 @@ def _build_coding_system_prompt(
             "[Multi-Device Collaboration]\n"
             "This session is NOT restricted to a single device. You can inspect, connect, edit, run commands, "
             "and transfer files across ALL configured local & SSH devices within the same conversation using "
-            "`host_list`, `host_connect`, `host_list_dir`, `host_read`, `host_write`, `host_exec`, and `host_transfer` "
+            "`host_list`, `host_connect`, and `host_transfer`, and the `host` argument on file tools and `exec` "
             "(accepting short names like 'mac', 'ios', 'android', 'local').\n"
             f"Configured devices:\n{chr(10).join(host_lines)}"
         )
@@ -148,6 +150,7 @@ def _make_subagent_pack(
     media_retention_turns: int,
     process_manager: BackgroundProcessManager | None,
     host_directory: HostDirectory | None,
+    exec_recorder: ExecRecorder | None,
     subagent_registry: SubagentRegistry | None,
     child_event_listener: Callable[[RunEvent], Awaitable[None] | None] | None,
     on_child_started: Callable[[RunHandle, ChildRunRequest, str, str], None] | None,
@@ -186,6 +189,7 @@ def _make_subagent_pack(
             media_retention_turns=media_retention_turns,
             process_manager=process_manager,
             host_directory=host_directory,
+            exec_recorder=exec_recorder,
             child_event_listener=child_event_listener,
             on_child_started=on_child_started,
         )
@@ -218,6 +222,22 @@ def _make_subagent_pack(
     )
 
 
+def _has_git_context(target: ExecutionTarget) -> bool:
+    if isinstance(target, SSHTarget):
+        return True
+    if not isinstance(target, LocalTarget):
+        return False
+    root = Path(target.workspace).resolve()
+    return any((parent / ".git").exists() for parent in (root, *root.parents))
+
+
+def _host_resolver(directory: HostDirectory) -> Callable[[str], ExecutionTarget]:
+    def resolve(host: str) -> ExecutionTarget:
+        return directory.get_target(directory.resolve_host_id(host))
+
+    return resolve
+
+
 def coding_harness(
     workspace: str | Path,
     *,
@@ -238,6 +258,7 @@ def coding_harness(
     media_retention_turns: int = 3,
     process_manager: BackgroundProcessManager | None = None,
     host_directory: HostDirectory | None = None,
+    exec_recorder: ExecRecorder | None = None,
     subagent_registry: SubagentRegistry | None = None,
     child_event_listener: Callable[[RunEvent], Awaitable[None] | None] | None = None,
     on_child_started: Callable[[RunHandle, ChildRunRequest, str, str], None] | None = None,
@@ -261,7 +282,7 @@ def coding_harness(
 
     rules: list[PolicyRule] = []
     if exec_policy in {"ask", "deny"}:
-        for pat in ("exec*", "host_exec"):
+        for pat in ("exec", "process"):
             rules.append(
                 PolicyRule(
                     tool_pattern=pat,
@@ -271,9 +292,12 @@ def coding_harness(
                 )
             )
 
+    target_resolver = _host_resolver(host_directory) if host_directory is not None else None
     shell_pack = ShellPack(
         exec_target,
         logs_dir=paths.logs_dir if isinstance(exec_target, LocalTarget) and process_manager is None else None,
+        target_resolver=target_resolver,
+        exec_recorder=exec_recorder,
     )
     if process_manager is not None and isinstance(exec_target, LocalTarget):
         shell_pack.bg = process_manager
@@ -284,8 +308,8 @@ def coding_harness(
         .with_provider(provider)
         .with_store(store)
         .with_system_prompt(system_prompt)
-        .with_pack(FsPack(exec_target, read_only=read_only))
-        .with_pack(GitIsoPack(exec_target))
+        .with_pack(FsPack(exec_target, read_only=read_only, target_resolver=target_resolver))
+        .with_pack(WebPack())
         .with_pack(
             ContextPack(
                 artifacts_dir=paths.artifacts_dir,
@@ -305,6 +329,8 @@ def coding_harness(
         )
         .with_pack(GuardrailPack())
     )
+    if _has_git_context(exec_target):
+        builder.with_pack(GitIsoPack(exec_target))
     if not read_only:
         builder.with_pack(shell_pack)
     builder.with_pack(
@@ -348,6 +374,7 @@ def coding_harness(
                 media_retention_turns=media_retention_turns,
                 process_manager=process_manager,
                 host_directory=host_directory,
+                exec_recorder=exec_recorder,
                 subagent_registry=subagent_registry,
                 child_event_listener=child_event_listener,
                 on_child_started=on_child_started,

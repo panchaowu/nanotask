@@ -1117,6 +1117,7 @@ class ControlPlaneHub:
                 media_retention_turns=pol.media_retention_turns,
                 process_manager=self.processes,
                 host_directory=self._host_directory if has_remote_hosts else None,
+                exec_recorder=self._host_directory if has_remote_hosts else None,
                 subagent_registry=self.subagents,
                 child_event_listener=self._on_run_event,
                 on_child_started=self._on_child_started,

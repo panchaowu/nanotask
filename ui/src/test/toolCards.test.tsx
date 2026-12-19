@@ -64,10 +64,10 @@ describe("semantic tool cards", () => {
   });
 
   it("distinguishes timeouts and combined process logs", () => {
-    const { rerender } = render(<ToolCallCard {...defaults} isError toolName="host_exec" argumentsObj={{ command: "ls -la", host: "mac" }} output="host=ssh://mac exit_code=-1 timed_out=True duration=2.00s" />);
+    const { rerender } = render(<ToolCallCard {...defaults} isError toolName="exec" argumentsObj={{ command: "ls -la", host: "mac" }} output="host=ssh://mac exit_code=-1 timed_out=True duration=2.00s" />);
     expect(screen.getByText("timeout")).toHaveClass("text-warn");
     expect(screen.getByText("exit -1")).toHaveClass("text-bad");
-    rerender(<ToolCallCard {...defaults} toolName="process_output" argumentsObj={{ process_id: "job_1" }} output='{"status":"exited","exit_code":0,"output":"merged log"}' />);
+    rerender(<ToolCallCard {...defaults} toolName="process" argumentsObj={{ action: "output", process_id: "job_1" }} output='{"status":"exited","exit_code":0,"output":"merged log"}' />);
     expect(screen.getByRole("button", { name: /Read process output job_1/ })).toBeInTheDocument();
     expect(screen.getByText("[combined output]")).toBeInTheDocument();
     expect(screen.getByText("merged log")).toBeInTheDocument();
@@ -94,6 +94,19 @@ describe("semantic tool cards", () => {
     expect(code[1]).toHaveTextContent("def util(): return 1");
     expect(code[1]).not.toHaveTextContent("7|");
     expect(code[1].innerHTML).toContain("--nt-syn-token-keyword");
+  });
+
+  it("labels subagent actions and the new everyday tools", () => {
+    render(<>
+      <ToolCallCard {...defaults} output="" toolName="subagent" argumentsObj={{ action: "wait", child_run_id: "child-1" }} />
+      <ToolCallCard {...defaults} output="" toolName="view_image" argumentsObj={{ path: "shot.png", host: "ios" }} />
+      <ToolCallCard {...defaults} output="" toolName="ask_human" argumentsObj={{ question: "Which one?" }} />
+      <ToolCallCard {...defaults} output="" toolName="web_fetch" argumentsObj={{ url: "https://example.org" }} />
+    </>);
+    expect(screen.getByRole("button", { name: /Wait for subagents.*child-1/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /View image shot\.png.*ios/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Ask user: Which one/ })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Fetch https:\/\/example\.org/ })).toBeInTheDocument();
   });
 
   it("lists remote directory entries and capped grep matches without counting the marker", () => {

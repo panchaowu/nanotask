@@ -176,7 +176,7 @@ class RunEngine:
             await self._emit(state, EventKind.CONTEXT_BUILT, prompt_ctx.manifest)
 
             pre_decision = await self.hooks.run_before_model(state, prompt_ctx, emit=self._emitter(state))
-            if self._apply_control_decision(state, pre_decision):
+            if await self._apply_control_decision(state, pre_decision):
                 if state.status == RunStatus.NEED_HUMAN:
                     await self._save_checkpoint(state, prompt_ctx.manifest)
                 return
@@ -193,7 +193,7 @@ class RunEngine:
                 state.messages.append(Message.user(str(post_decision.payload or post_decision.reason), turn=state.turn))
                 await self._save_checkpoint(state, prompt_ctx.manifest)
                 continue
-            if self._apply_control_decision(state, post_decision):
+            if await self._apply_control_decision(state, post_decision):
                 if state.status == RunStatus.NEED_HUMAN:
                     await self._save_checkpoint(state, prompt_ctx.manifest)
                 return
@@ -316,7 +316,9 @@ class RunEngine:
             if decision.action == HookAction.PAUSE_FOR_APPROVAL:
                 pause = (updated, decision, [updated, *calls[idx + 1:]])
                 break
-            if self._apply_control_decision(state, decision):
+            if await self._apply_control_decision(state, decision):
+                if decision.action == HookAction.NEED_HUMAN:
+                    await self._finish_paused_calls(state, [c for c, _ in gated] + calls[idx:], updated, decision.reason)
                 return True
             gated.append((updated, decision))
 
@@ -347,7 +349,9 @@ class RunEngine:
         if decision.action == HookAction.PAUSE_FOR_APPROVAL:
             await self._pause_for_approval(state, updated, decision, [updated, *tail[1:]])
             return True
-        if self._apply_control_decision(state, decision):
+        if await self._apply_control_decision(state, decision):
+            if decision.action == HookAction.NEED_HUMAN:
+                await self._finish_paused_calls(state, tail, updated, decision.reason)
             return True
 
         if decision.action == HookAction.DENY:
@@ -455,7 +459,14 @@ class RunEngine:
             {"approval_id": req.id, "call_id": call.id, "tool": call.name, "reason": req.reason, "risk": risk},
         )
 
-    def _apply_control_decision(self, state: RunState, decision: HookDecision) -> bool:
+    async def _finish_paused_calls(self, state: RunState, calls: list[ToolCall], paused: ToolCall, reason: str) -> None:
+        for call in calls:
+            result = ToolResult.ok(reason, call_id=call.id, name=call.name) if call.id == paused.id else ToolResult.error(
+                "Skipped while waiting for human input; call again after resuming.", call_id=call.id, name=call.name,
+            )
+            await self._record_tool_result(state, result)
+
+    async def _apply_control_decision(self, state: RunState, decision: HookDecision) -> bool:
         if decision.action == HookAction.STOP:
             outcome = RunOutcome.SUCCESS if isinstance(decision.payload, dict) and decision.payload.get("outcome") == "success" else RunOutcome.FAILURE
             state.finish(outcome, text=decision.reason if outcome == RunOutcome.SUCCESS else "", error=None if outcome == RunOutcome.SUCCESS else decision.reason)
@@ -464,6 +475,7 @@ class RunEngine:
             state.status = RunStatus.NEED_HUMAN
             state.outcome = RunOutcome.NEED_HUMAN
             state.final_text = decision.reason
+            await self._emit(state, EventKind.HUMAN_REQUESTED, {"reason": decision.reason})
             return True
         return False
 

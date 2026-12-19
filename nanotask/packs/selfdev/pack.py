@@ -91,6 +91,7 @@ class SelfDevPack:
         store: Store | None = None,
         manager: SelfDevManager | None = None,
         self_dev_enabled: bool = False,
+        include_todo_tool: bool = False,
         on_reload: ReloadCallback | None = None,
     ) -> None:
         self.target = target
@@ -98,6 +99,7 @@ class SelfDevPack:
         self.store = store
         self.manager = manager
         self.self_dev_enabled = self_dev_enabled
+        self.include_todo_tool = include_todo_tool
         self.on_reload = on_reload
 
     def register(self, registrar: PackRegistrar) -> None:
@@ -142,8 +144,9 @@ class SelfDevPack:
             )
 
         registrar.add_tool(read_lints)
-        registrar.add_tool(todo_write)
-        if self.store is not None:
+        if self.include_todo_tool:
+            registrar.add_tool(todo_write)
+        if self.self_dev_enabled and self.store is not None:
             self._register_trace_tool(registrar, self.store)
 
         if self.read_only:

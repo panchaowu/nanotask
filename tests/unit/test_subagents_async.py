@@ -85,7 +85,7 @@ async def test_async_subagent_inherits_ssh_and_streams_to_hub_projection(tmp_pat
     (mac_ws / "hello.txt").write_text("from-mac-device\n", encoding="utf-8")
 
     # Shared ReplayProvider serves parent turn 1 (spawn async), child turn 1 (read mac file),
-    # child turn 2 (final report), parent turn 2 (subagent_wait), parent turn 3 (final summary).
+    # child turn 2 (final report), parent turn 2 (subagent wait), parent turn 3 (final summary).
     # We use a tiny router provider so parent and child responses never interleave nondeterministically.
     class _RoleRoutingProvider(ReplayProvider):
         def __init__(self) -> None:
@@ -112,7 +112,7 @@ async def test_async_subagent_inherits_ssh_and_streams_to_hub_projection(tmp_pat
                     return ProviderResponse(
                         text="",
                         tool_calls=[
-                            ToolCall(id="child_tc1", name="host_read", arguments={"host": "mac", "path": "hello.txt"})
+                            ToolCall(id="child_tc1", name="read", arguments={"host": "mac", "path": "hello.txt"})
                         ],
                     )
                 return ProviderResponse(text="Child inspected mac: hello.txt says from-mac-device.")
@@ -138,7 +138,7 @@ async def test_async_subagent_inherits_ssh_and_streams_to_hub_projection(tmp_pat
             if self.parent_step == 2:
                 return ProviderResponse(
                     text="",
-                    tool_calls=[ToolCall(id="p_tc2", name="subagent_wait", arguments={"timeout": 10})],
+                    tool_calls=[ToolCall(id="p_tc2", name="subagent", arguments={"action": "wait", "timeout": 10})],
                 )
             return ProviderResponse(text="Async subagent completed on mac.")
 
@@ -171,8 +171,8 @@ async def test_async_subagent_inherits_ssh_and_streams_to_hub_projection(tmp_pat
     res = await harness.run("Check mac async", run_id="run_root", thread_id="th_1")
     assert res.status.value == "completed"
 
-    # Child inherited multi-device SSH tools (host_list/host_connect/host_read/host_list_dir)
-    assert {"host_list", "host_connect", "host_read", "host_list_dir"} <= set(provider.child_seen_tools)
+    # Child inherited multi-device SSH tools (host_list/host_connect/read/list_dir)
+    assert {"host_list", "host_connect", "read", "list_dir"} <= set(provider.child_seen_tools)
 
     # Child was registered live into UIProjection with parent_run_id, role, background, host_id, model
     child_views = [r for r in hub.projection.snapshot.runs.values() if r.parent_run_id == "run_root"]
@@ -185,7 +185,7 @@ async def test_async_subagent_inherits_ssh_and_streams_to_hub_projection(tmp_pat
     assert cv.status == "completed"
     assert "from-mac-device" in cv.final_text
     assert len(cv.tool_calls) == 1
-    assert cv.tool_calls[0].name == "host_read"
+    assert cv.tool_calls[0].name == "read"
 
     # Child did NOT pollute parent thread's top-level run_ids
     assert cv.run_id not in hub.projection.snapshot.threads["th_1"].run_ids

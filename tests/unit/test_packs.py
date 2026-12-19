@@ -91,25 +91,26 @@ async def test_shell_pack_foreground_and_background(tmp_path: Path) -> None:
     reg = _TestRegistrar()
     ShellPack(LocalTarget(tmp_path), logs_dir=tmp_path / "bg_logs").register(reg)
 
-    exec_tool = reg.tools.get("exec_argv")
+    exec_tool = reg.tools.get("exec")
     assert exec_tool is not None
     state = RunState()
     ctx = ToolContext(run_id=state.run_id, turn=1, call_id="s1", cancel=__import__("nanotask.core").core.CancellationToken(), state=state)
-    out = await exec_tool.execute({"argv": [sys.executable, "-c", "print('shell_ok')"]}, ctx)
+    out = await exec_tool.execute({"command": f'"{sys.executable}" -c "print(\'shell_ok\')"'}, ctx)
     assert not out.is_error and "shell_ok" in out.plain_text()
 
-    start_tool = reg.tools.get("process_start")
-    output_tool = reg.tools.get("process_output")
-    kill_tool = reg.tools.get("process_kill")
-    assert start_tool and output_tool and kill_tool
+    process = reg.tools.get("process")
+    assert process and reg.tools.get("exec_argv") is None
+    assert (await process.execute({"action": "invalid"}, ctx)).is_error
+    assert (await process.execute({"action": "kill"}, ctx)).is_error
 
-    started = json.loads((await start_tool.execute({"command": f'"{sys.executable}" -c "import time; print(\'bg_hi\', flush=True); time.sleep(10)"'}, ctx)).plain_text())
+    started = json.loads((await process.execute({"action": "start", "command": f'"{sys.executable}" -c "import time; print(\'bg_hi\', flush=True); time.sleep(10)"'}, ctx)).plain_text())
     pid = started["process_id"]
+    assert pid in (await process.execute({"action": "list"}, ctx)).plain_text()
     await asyncio.sleep(0.35)
-    paged = json.loads((await output_tool.execute({"process_id": pid}, ctx)).plain_text())
+    paged = json.loads((await process.execute({"action": "output", "process_id": pid}, ctx)).plain_text())
     assert "bg_hi" in paged["output"]
 
-    killed = json.loads((await kill_tool.execute({"process_id": pid}, ctx)).plain_text())
+    killed = json.loads((await process.execute({"action": "kill", "process_id": pid}, ctx)).plain_text())
     assert killed["status"] == "killed"
     for closer in reg.closers:
         await closer()
@@ -282,7 +283,7 @@ async def test_skills_and_mcp_and_subagents_and_git_and_guardrails(tmp_path: Pat
     sub_denied = await sub_reg.tools.get("spawn_subagent").execute({"prompt": "deep", "role": "explore"}, ctx)  # type: ignore[union-attr]
     assert sub_denied.is_error and "depth limit" in sub_denied.plain_text()
 
-    # 4. GitIsoPack (real git repo checkpoint + rollback)
+    # 4. GitIsoPack (read-only inspection of a real git repo)
     repo = tmp_path / "repo"
     repo.mkdir()
     lt = LocalTarget(repo)
@@ -298,8 +299,8 @@ async def test_skills_and_mcp_and_subagents_and_git_and_guardrails(tmp_path: Pat
     (repo / "f.txt").write_text("v2\n", encoding="utf-8")
     diff_res = await greg.tools.get("git_diff").execute({}, ctx)  # type: ignore[union-attr]
     assert "-v1" in diff_res.plain_text() and "+v2" in diff_res.plain_text()
-    await greg.tools.get("git_rollback").execute({"ref": "HEAD"}, ctx)  # type: ignore[union-attr]
-    assert (repo / "f.txt").read_text(encoding="utf-8") == "v1\n"
+    assert set(greg.tools.names()) == {"git_status", "git_diff"}
+    assert (repo / "f.txt").read_text(encoding="utf-8") == "v2\n"
 
     # 5. GuardrailPack anti-thrash triggers NEED_HUMAN after repeating identical call
     g_reg = _TestRegistrar()
