@@ -120,6 +120,7 @@ export function App() {
 
   const setActivePanel = useAppStore((s) => s.setActivePanel);
   const setSelectedFilePath = useAppStore((s) => s.setSelectedFilePath);
+  const [selectedFileHost, setSelectedFileHost] = useState("");
   const setComposerDraft = useAppStore((s) => s.setComposerDraft);
   const appendComposerDraft = useAppStore((s) => s.appendComposerDraft);
   const addComposerAttachment = useAppStore((s) => s.addComposerAttachment);
@@ -431,8 +432,9 @@ export function App() {
     // FileTreePanel reloads on the new workspace from the server snapshot.
   };
 
-  const openFileInViewer = (path: string) => {
+  const openFileInViewer = (path: string, host?: string) => {
     setSelectedFilePath(path);
+    setSelectedFileHost(host ?? "");
     setActivePanel("files");
     setMobileLeftDrawer(false);
   };
@@ -530,7 +532,7 @@ export function App() {
     if (panel === "files") {
       return (
         <FileViewerPanel
-          hostId={snapshot.active_host_id}
+          hostId={selectedFileHost || snapshot.active_host_id}
           filePath={selectedFilePath}
           token={token}
           onAttachRange={(att) => {
@@ -619,6 +621,7 @@ export function App() {
             if (layoutMode === "chat") setActivePanel("timeline");
           }}
           onCancelRun={(rid) => send("cmd.run.cancel", { run_id: rid })}
+          onOpenFile={openFileInViewer}
         />
       </div>
     );

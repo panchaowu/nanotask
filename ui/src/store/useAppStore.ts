@@ -259,6 +259,7 @@ function reduceFixtureEvent(snap: UIStateSnapshot, row: Record<string, unknown>)
       output: "",
       duration_ms: 0,
       is_error: false,
+      started_at: ts,
     });
   } else if (kind === "tool.completed") {
     const callId = String(payload.call_id ?? "");

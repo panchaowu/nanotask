@@ -374,7 +374,7 @@ def _reduce_run_event(
     elif kind == EventKind.MODEL_COMPLETED:
         _apply_model_completed(run, event, p, threads)
     elif kind == EventKind.TOOL_STARTED:
-        _apply_tool_started(run, p)
+        _apply_tool_started(run, p, event.timestamp)
     elif kind == EventKind.TOOL_COMPLETED:
         _apply_tool_completed(run, event, p)
     else:
@@ -432,13 +432,13 @@ def _apply_model_completed(
             run.context.cache_hit_pct = round((cached / inp) * 100.0, 1)
 
 
-def _apply_tool_started(run: RunView, p: dict[str, Any]) -> None:
+def _apply_tool_started(run: RunView, p: dict[str, Any], timestamp: str) -> None:
     call_id = str(p.get("call_id", ""))
     name = str(p.get("tool", ""))
     raw_args = p.get("arguments")
     args = dict(raw_args) if isinstance(raw_args, dict) else {}
     run.tool_calls.append(
-        ToolCallView(call_id=call_id, name=name, status="running", arguments=args)
+        ToolCallView(call_id=call_id, name=name, status="running", arguments=args, started_at=timestamp)
     )
 
 

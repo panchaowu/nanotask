@@ -98,6 +98,7 @@ export interface ToolCallView {
   output: string;
   duration_ms: number;
   is_error: boolean;
+  started_at?: string;
 }
 
 export type AttachmentKind = "file" | "folder" | "range" | "image" | "pasted" | "changes";

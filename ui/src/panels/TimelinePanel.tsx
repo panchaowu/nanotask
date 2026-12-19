@@ -21,14 +21,14 @@ import {
   Terminal,
   Upload,
   User,
-  Wrench,
 } from "lucide-react";
 import type { RunView } from "../generated/protocol";
 import { useAppStore, type ComposerAttachment } from "../store/useAppStore";
 import { ComposerChips } from "./ComposerChips";
 import { NT_DRAG_MIME, type TreeEntry } from "./FileTreePanel";
 import { MarkdownView } from "./MarkdownView";
-import { ToolCallCard } from "./ToolCallCard";
+import { LiveToolCard, ToolCallCard } from "./ToolCallCard";
+import { describeTool } from "./toolDisplay";
 
 interface Props {
   runs: RunView[];
@@ -43,7 +43,7 @@ interface Props {
   onSteer: (text: string) => void;
   onCancel: () => void;
   onFork?: () => void;
-  onOpenFile?: (path: string) => void;
+  onOpenFile?: (path: string, host?: string) => void;
   onRequestRestore?: (runId: string, snapshotId: string, prompt: string) => void;
 }
 
@@ -570,8 +570,12 @@ export function TimelinePanel({
             </div>
           )}
 
-          {runs.map((run) => (
-            <div key={run.run_id} className="space-y-4">
+          {runs.map((run) => {
+            const liveCalls = run.status === "running" ? run.tool_calls.filter((tc) => tc.status === "running") : [];
+            const liveDisplays = liveCalls.map((tc) => ({ tc, display: describeTool(tc.name, tc.arguments) }));
+            const currentActivity = liveDisplays[0]?.display.activity;
+            const executionLabel = currentActivity && `Executing · ${currentActivity}…${liveDisplays.length > 1 ? ` (+${liveDisplays.length - 1} more)` : ""}`;
+            return <div key={run.run_id} className="space-y-4">
               {run.timeline.map((entry) => {
                 if (entry.role === "tool") {
                   return (
@@ -585,7 +589,7 @@ export function TimelinePanel({
                       isError={entry.is_error}
                       turn={entry.turn}
                       seq={entry.seq}
-                      onOpenFile={onOpenFile}
+                      onOpenFile={onOpenFile && ((path, host) => onOpenFile(path, host || run.host_id))}
                     />
                   );
                 }
@@ -670,27 +674,9 @@ export function TimelinePanel({
                 );
               })}
 
-              {/* Live Running Tool Cards (visible immediately while tools execute!) */}
-              {run.tool_calls
-                .filter((tc) => tc.status === "running")
-                .map((tc) => (
-                  <div
-                    key={`live-tc-${tc.call_id}`}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-accent/35 bg-surface px-4 py-2.5 text-xs"
-                  >
-                    <div className="flex min-w-0 items-center gap-2">
-                      <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-accent" />
-                      <Wrench className="h-3.5 w-3.5 shrink-0 text-ink-muted" />
-                      <span className="font-mono font-semibold text-ink">{tc.name}</span>
-                      <span className="truncate font-mono text-[11px] text-ink-muted">
-                        {JSON.stringify(tc.arguments).slice(0, 100)}
-                      </span>
-                    </div>
-                    <span className="shrink-0 font-mono text-[11px] text-accent">
-                      running… {elapsedSec > 0 ? `${elapsedSec}s` : ""}
-                    </span>
-                  </div>
-                ))}
+              {liveDisplays.map(({ tc, display }) => (
+                <LiveToolCard key={tc.call_id} display={display} startedAt={tc.started_at} />
+              ))}
 
               {run.streaming_text && (
                 <div className="rounded-2xl border border-accent/35 bg-surface px-5 py-4 text-ink">
@@ -705,24 +691,19 @@ export function TimelinePanel({
               )}
 
               {/* Live Thinking / Waiting Indicator whenever run is active and no streaming text yet */}
-              {run.status === "running" && !run.streaming_text && (
+              {run.status === "running" && (!run.streaming_text || currentActivity) && (
                 <div
                   data-testid="live-thinking-indicator"
                   className="flex items-center justify-between gap-3 rounded-2xl border border-accent/35 bg-surface/80 px-4 py-3 text-xs text-ink-secondary"
                 >
-                  <div className="flex items-center gap-2.5">
+                  <div className="flex min-w-0 items-center gap-2.5">
                     <Loader2 className="h-4 w-4 shrink-0 animate-spin text-accent" />
-                    <div>
-                      <div className="font-medium text-ink">
-                        {run.tool_calls.some((t) => t.status === "running")
-                          ? `Executing ${run.tool_calls
-                              .filter((t) => t.status === "running")
-                              .map((t) => t.name)
-                              .join(", ")}…`
-                          : `Thinking (${run.model || modelName} · turn ${Math.max(1, run.turn)})…`}
+                    <div className="min-w-0">
+                      <div title={executionLabel} className="truncate font-medium text-ink">
+                        {executionLabel || `Thinking (${run.model || modelName} · turn ${Math.max(1, run.turn)})…`}
                       </div>
                       <div className="font-mono text-[11px] text-ink-muted">
-                        Waiting for model response · {elapsedSec}s elapsed
+                        {currentActivity ? `${liveDisplays.length} ${liveDisplays.length === 1 ? "tool" : "tools"} running` : `Waiting for model response · ${elapsedSec}s elapsed`}
                       </div>
                     </div>
                   </div>
@@ -756,8 +737,8 @@ export function TimelinePanel({
                   )}
                 </div>
               )}
-            </div>
-          ))}
+            </div>;
+          })}
 
           {/* Optimistic immediate feedback before server's first patch arrives */}
           {submitting && !isRunning && (

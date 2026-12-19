@@ -15,13 +15,15 @@ import {
 import { useMemo, useState } from "react";
 import type { RunView } from "../generated/protocol";
 import { MarkdownView } from "./MarkdownView";
-import { ToolCallCard } from "./ToolCallCard";
+import { LiveToolCard, ToolCallCard } from "./ToolCallCard";
+import { describeTool } from "./toolDisplay";
 
 interface Props {
   runs: Record<string, RunView>;
   activeRunId: string;
   onSelectRun: (runId: string) => void;
   onCancelRun: (runId: string) => void;
+  onOpenFile?: (path: string, host?: string) => void;
 }
 
 type TreeFilter = "all" | "children" | "running";
@@ -39,7 +41,7 @@ function StatusIcon({ status }: { status: string }) {
   return <Bot className="h-3.5 w-3.5 shrink-0 text-ink-muted" />;
 }
 
-export function SubagentPanel({ runs, activeRunId, onSelectRun, onCancelRun }: Props) {
+export function SubagentPanel({ runs, activeRunId, onSelectRun, onCancelRun, onOpenFile }: Props) {
   const [filter, setFilter] = useState<TreeFilter>("all");
   const [inspectedId, setInspectedId] = useState<string>("");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
@@ -319,7 +321,9 @@ export function SubagentPanel({ runs, activeRunId, onSelectRun, onCancelRun }: P
                     Tool Calls ({selectedRun.tool_calls.length})
                   </div>
                   <div className="space-y-2">
-                    {selectedRun.tool_calls.map((tc, idx) => (
+                    {selectedRun.tool_calls.map((tc, idx) => tc.status === "running" && selectedRun.status === "running" ? (
+                      <LiveToolCard key={tc.call_id} display={describeTool(tc.name, tc.arguments)} startedAt={tc.started_at} />
+                    ) : (
                       <ToolCallCard
                         key={tc.call_id}
                         toolName={tc.name}
@@ -330,6 +334,7 @@ export function SubagentPanel({ runs, activeRunId, onSelectRun, onCancelRun }: P
                         isError={tc.is_error}
                         turn={selectedRun.turn}
                         seq={idx + 1}
+                        onOpenFile={onOpenFile && ((path, host) => onOpenFile(path, host || selectedRun.host_id))}
                       />
                     ))}
                   </div>

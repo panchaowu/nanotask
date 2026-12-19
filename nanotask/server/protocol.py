@@ -104,6 +104,7 @@ class ToolCallView(ProtocolModel):
     output: str = ""
     duration_ms: int = 0
     is_error: bool = False
+    started_at: str = ""
 
 
 class AttachmentView(ProtocolModel):
@@ -363,6 +364,7 @@ export interface ToolCallView {
   output: string;
   duration_ms: number;
   is_error: boolean;
+  started_at?: string;
 }
 
 export type AttachmentKind = "file" | "folder" | "range" | "image" | "pasted" | "changes";
