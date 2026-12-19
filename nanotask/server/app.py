@@ -95,7 +95,7 @@ def _make_selfdev_reload_handler(hub: ControlPlaneHub) -> Any:
 
 def _make_ws_handler(hub: ControlPlaneHub) -> Any:
     async def ws_handler(request: web.Request) -> web.WebSocketResponse:
-        ws = web.WebSocketResponse(heartbeat=20.0)
+        ws = web.WebSocketResponse(heartbeat=20.0, max_msg_size=32 * 1024 * 1024)
         await ws.prepare(request)
         client_id = new_id("ws")
         last_seq_raw = request.query.get("last_seq", "0")

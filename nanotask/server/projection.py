@@ -472,11 +472,21 @@ def _apply_tool_started(run: RunView, p: dict[str, Any], timestamp: str) -> None
     )
 
 
+_MAX_UI_TOOL_OUTPUT_CHARS = 8_000
+
+
+def _bound_ui_output(text: str) -> str:
+    if len(text) <= _MAX_UI_TOOL_OUTPUT_CHARS:
+        return text
+    omitted = len(text) - _MAX_UI_TOOL_OUTPUT_CHARS
+    return f"{text[:_MAX_UI_TOOL_OUTPUT_CHARS]}\n... [{omitted} chars omitted in UI snapshot; full log saved]"
+
+
 def _apply_tool_completed(run: RunView, event: RunEvent, p: dict[str, Any]) -> None:
     call_id = str(p.get("call_id", ""))
     is_error = bool(p.get("is_error", False))
-    preview = str(p.get("preview", ""))
-    output = str(p.get("output", preview))
+    preview = str(p.get("preview", ""))[:500]
+    output = _bound_ui_output(str(p.get("output", preview)))
     duration_ms = int(p.get("duration_ms", 0))
     args: dict[str, Any] = {}
     for tc in reversed(run.tool_calls):
