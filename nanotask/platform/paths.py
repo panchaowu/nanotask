@@ -34,10 +34,12 @@ def list_filesystem_roots() -> list[str]:
     """Return available drive roots on Windows, or the POSIX root."""
     if sys.platform != "win32":
         return ["/"]
-    from ctypes import windll
+    import ctypes
+    from typing import Any
 
     # Query assigned drive letters without touching removable or network drives.
-    mask = windll.kernel32.GetLogicalDrives()
+    kernel32: Any = ctypes.windll.kernel32
+    mask = int(kernel32.GetLogicalDrives())
     return [f"{letter}:\\" for index, letter in enumerate(ascii_uppercase) if mask & (1 << index)]
 
 

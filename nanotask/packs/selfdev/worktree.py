@@ -145,11 +145,17 @@ class SelfDevManager:
             )
             checks.append(_check_dict("ruff", r_ruff.exit_code, r_ruff.stdout, r_ruff.stderr))
 
-        # 3. Mypy strict (if available on PATH)
+        # 3. Mypy strict (Windows + Linux cross-platform check if available on PATH)
         mypy_exe = shutil.which("mypy")
         if mypy_exe and (wt.path / "nanotask").is_dir():
             r_mypy = await run_command([mypy_exe, "nanotask"], cwd=wt.path, timeout=90.0)
             checks.append(_check_dict("mypy", r_mypy.exit_code, r_mypy.stdout, r_mypy.stderr))
+            r_mypy_lnx = await run_command(
+                [mypy_exe, "--platform", "linux", "nanotask"], cwd=wt.path, timeout=90.0
+            )
+            checks.append(
+                _check_dict("mypy_linux", r_mypy_lnx.exit_code, r_mypy_lnx.stdout, r_mypy_lnx.stderr)
+            )
 
         # 4. Protocol zero-drift check
         if (wt.path / "ui" / "src" / "generated" / "protocol.ts").is_file():

@@ -21,6 +21,59 @@ from nanotask.packs.selfdev.worktree import SelfDevManager
 ReloadCallback = Callable[[str], Awaitable[dict[str, Any]]]
 
 
+def _coerce_str_list(raw: list[str] | str | None) -> list[str]:
+    if isinstance(raw, list):
+        return [str(p) for p in raw]
+    if not isinstance(raw, str) or not raw.strip():
+        return []
+    stripped = raw.strip()
+    if stripped.startswith("["):
+        try:
+            loaded = json.loads(stripped)
+            if isinstance(loaded, list):
+                return [str(p) for p in loaded]
+        except ValueError:
+            pass
+    return [stripped]
+
+
+def _coerce_todo_items(raw: list[dict[str, Any]] | str) -> list[dict[str, str]]:
+    items: list[Any] = []
+    if isinstance(raw, list):
+        items = raw
+    elif isinstance(raw, str) and raw.strip():
+        stripped = raw.strip()
+        if stripped.startswith("["):
+            try:
+                loaded = json.loads(stripped)
+                if isinstance(loaded, list):
+                    items = loaded
+            except ValueError:
+                pass
+        if not items:
+            items = [
+                {"id": f"t{i}", "content": ln.lstrip("0123456789.-* )").strip(), "status": "pending"}
+                for i, ln in enumerate(stripped.splitlines(), start=1)
+                if ln.strip()
+            ]
+    normalized: list[dict[str, str]] = []
+    for idx, item in enumerate(items[:40], start=1):
+        if not isinstance(item, dict):
+            continue
+        content = str(item.get("content", "")).strip()
+        if not content:
+            continue
+        status = str(item.get("status", "pending")).strip().lower()
+        if status not in {"pending", "in_progress", "completed", "cancelled"}:
+            status = "pending"
+        normalized.append({
+            "id": str(item.get("id") or f"t{idx}"),
+            "content": content,
+            "status": status,
+        })
+    return normalized
+
+
 class SelfDevPack:
     """Self-iteration capability pack: diagnostics, structured plans, worktree isolation, Canary verification, and supervised reload."""
 
@@ -51,8 +104,8 @@ class SelfDevPack:
             description="Run fast static diagnostics (ruff, mypy, tsc) on specified workspace file paths and return exact line-numbered errors.",
             read_only=True,
         )
-        async def read_lints(paths: list[str] | None = None) -> str:
-            report = await run_diagnostics(target, paths or ())
+        async def read_lints(paths: list[str] | str | None = None) -> str:
+            report = await run_diagnostics(target, _coerce_str_list(paths))
             return json.dumps(report, ensure_ascii=False, indent=2)
 
         @tool(
@@ -60,24 +113,10 @@ class SelfDevPack:
             description="Create or update the structured task checklist for this run so multi-step plans stay visible in the UI.",
         )
         async def todo_write(
-            items: list[dict[str, Any]],
+            items: list[dict[str, Any]] | str,
             ctx: ToolContext | None = None,
         ) -> ToolResult:
-            normalized: list[dict[str, str]] = []
-            for idx, item in enumerate(items[:40], start=1):
-                if not isinstance(item, dict):
-                    continue
-                content = str(item.get("content", "")).strip()
-                if not content:
-                    continue
-                status = str(item.get("status", "pending")).strip().lower()
-                if status not in {"pending", "in_progress", "completed", "cancelled"}:
-                    status = "pending"
-                normalized.append({
-                    "id": str(item.get("id") or f"t{idx}"),
-                    "content": content,
-                    "status": status,
-                })
+            normalized = _coerce_todo_items(items)
             if ctx is not None:
                 ctx.state.pack_data["todos"] = normalized
                 ctx.emit_artifact(
