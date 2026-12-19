@@ -46,6 +46,7 @@ interface Props {
   onCancel: () => void;
   onFork?: () => void;
   onOpenFile?: (path: string, host?: string) => void;
+  onOpenMission?: () => void;
   onRequestRestore?: (runId: string, snapshotId: string, prompt: string) => void;
 }
 
@@ -84,6 +85,7 @@ export function TimelinePanel({
   onCancel,
   onFork,
   onOpenFile,
+  onOpenMission,
   onRequestRestore,
 }: Props) {
   const input = useAppStore((s) => s.composerDraft);
@@ -460,6 +462,23 @@ export function TimelinePanel({
         </div>
       )}
 
+      {/* Sticky Pinned Mission Bar — ALWAYS visible above scrolling chat even on 100+ turn runs! */}
+      {(() => {
+        const latestMission = [...runs].reverse().find((r) => r.mission)?.mission ?? null;
+        if (!latestMission) return null;
+        return (
+          <div className="shrink-0 border-b border-line bg-canvas/95 px-4 py-2 sm:px-6">
+            <div className="mx-auto w-full" style={{ maxWidth: "var(--nt-read-width)" }}>
+              <MissionBoard
+                mission={latestMission}
+                defaultExpanded
+                onOpenMissionPanel={onOpenMission}
+              />
+            </div>
+          </div>
+        );
+      })()}
+
       <div
         ref={scrollRef}
         onScroll={handleScroll}
@@ -522,11 +541,6 @@ export function TimelinePanel({
               )}
             </div>
           )}
-
-          {(() => {
-            const latestMission = [...runs].reverse().find((r) => r.mission)?.mission ?? null;
-            return latestMission ? <MissionBoard mission={latestMission} /> : null;
-          })()}
 
           {activeRun && activeRun.todos && activeRun.todos.length > 0 && (
             <div className="rounded-xl border border-line bg-surface/80 px-4 py-3 text-xs">

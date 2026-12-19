@@ -11,6 +11,7 @@ export type PanelKind =
   | "timeline"
   | "files"
   | "changes"
+  | "mission"
   | "terminal"
   | "artifacts"
   | "context"

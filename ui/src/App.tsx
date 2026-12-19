@@ -28,6 +28,7 @@ import { DiffAuditPanel } from "./panels/DiffAuditPanel";
 import { FileTreePanel } from "./panels/FileTreePanel";
 import { FileViewerPanel } from "./panels/FileViewerPanel";
 import { HostSwitcher } from "./panels/HostSwitcher";
+import { MissionPanel } from "./panels/MissionBoard";
 import { RestoreModal } from "./panels/RestoreModal";
 import { SettingsModal } from "./panels/SettingsModal";
 import { WorkspacePickerModal } from "./panels/WorkspacePickerModal";
@@ -519,6 +520,7 @@ export function App() {
           activeRun && send("cmd.run.fork", { run_id: activeRun.run_id })
         }
         onOpenFile={openFileInViewer}
+        onOpenMission={() => setActivePanel("mission")}
         onRequestRestore={(runId, snapshotId, prompt) =>
           setRestoreTarget({ runId, snapshotId, prompt })
         }
@@ -571,6 +573,19 @@ export function App() {
             });
           }}
           onRunningCountChange={setRunningTerminalsCount}
+        />
+      );
+    }
+    if (panel === "mission") {
+      const latestMissionRun =
+        [...threadRuns].reverse().find((r) => r.mission || r.todos.length > 0) ?? activeRun;
+      return (
+        <MissionPanel
+          mission={latestMissionRun?.mission ?? null}
+          todos={latestMissionRun?.todos ?? []}
+          runId={latestMissionRun?.run_id ?? ""}
+          turn={latestMissionRun?.turn ?? 0}
+          status={latestMissionRun?.status ?? ""}
         />
       );
     }
@@ -878,11 +893,16 @@ export function App() {
   );
 
   const visibleTabs: PanelKind[] = effectiveIdeSplit
-    ? ["changes", "files", "context", "artifacts", "subagents"]
-    : ["timeline", "changes", "files", "context", "artifacts", "subagents"];
+    ? ["changes", "files", "mission", "context", "artifacts", "subagents"]
+    : ["timeline", "changes", "files", "mission", "context", "artifacts", "subagents"];
   const runningSubagentsCount = Object.values(snapshot.runs).filter(
     (r) => r.parent_run_id !== null && r.status === "running"
   ).length;
+  const activeMission = [...threadRuns].reverse().find((r) => r.mission)?.mission ?? null;
+  const missionBadge =
+    activeMission && activeMission.phases.length > 0
+      ? `${activeMission.phases.filter((p) => p.status === "completed").length}/${activeMission.phases.length}`
+      : "";
 
   return (
     <div className="flex h-screen w-screen overflow-hidden bg-canvas text-ink">
@@ -979,6 +999,15 @@ export function App() {
                   }`}
                 >
                   {tab}
+                  {tab === "mission" && missionBadge && (
+                    <span
+                      className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1.5 font-mono text-[10px] ${
+                        isSelected ? "bg-accent-ink/20 text-accent-ink" : "bg-accent-soft text-accent"
+                      }`}
+                    >
+                      {missionBadge}
+                    </span>
+                  )}
                   {tab === "subagents" && runningSubagentsCount > 0 && (
                     <span
                       className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1 font-mono text-[10px] ${

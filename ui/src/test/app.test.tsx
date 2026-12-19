@@ -414,6 +414,11 @@ describe("NanoTask V2 Full WebUI (Offline Fixture Replay + Tabs + Settings + Aut
     fireEvent.click(screen.getByRole("button", { name: /View: Detailed/i }));
     expect(screen.getByRole("button", { name: /View: Phase Focus/i })).toBeInTheDocument();
     expect(screen.getByText(/1 tool step/i)).toBeInTheDocument();
+
+    // Top-level `mission` workbench tab opens dedicated Mission Control & Dynamic Plan view
+    fireEvent.click(screen.getByRole("button", { name: /^mission/i }));
+    expect(screen.getByText(/Mission Control & Dynamic Plan/i)).toBeInTheDocument();
+    expect(screen.getByText(/Phase Progress \(1\/2 completed\)/i)).toBeInTheDocument();
   });
 
   it("executes semantic Debug Bridge actions deterministically", () => {
