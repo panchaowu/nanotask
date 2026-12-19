@@ -1289,7 +1289,6 @@ class ControlPlaneHub:
     async def close(self) -> None:
         if self._reload_task is not None:
             self._reload_task.cancel()
-        self.reload_requested = False
         self.harness.event_bus.remove_listener(self._on_run_event)
         await self.subagents.close_all()
         await self.supervisor.close()
