@@ -270,6 +270,8 @@ def _apply_run_started(
     run: RunView, _event: RunEvent, p: dict[str, Any], threads: dict[str, ThreadView]
 ) -> None:
     run.status = "running"
+    run.outcome = None
+    run.error = ""
     run.pending_approval = None
     run.human_request_reason = ""
     _apply_pinned_facts(run, p.get("pinned_facts"))
@@ -366,6 +368,8 @@ def _apply_control_events(run: RunView, event: RunEvent, p: dict[str, Any]) -> N
         run.status = str(p.get("status", "completed"))
         outcome = p.get("outcome")
         run.outcome = str(outcome) if outcome is not None else None
+        if run.status == "completed" or run.outcome == "success":
+            run.error = ""
 
 
 def _reduce_run_event(

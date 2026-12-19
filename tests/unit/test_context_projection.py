@@ -133,3 +133,22 @@ async def test_automatic_compaction_counts_changes_not_attempts() -> None:
     meter = snapshot.runs["r"].context
     assert meter.compactions == 2  # One L3 handoff and one L2 clearing pass.
     assert meter.pinned_facts == ["Initial", "Later"]
+
+
+def test_resumed_run_clears_prior_error_in_projection() -> None:
+    projection = UIProjection()
+    snap = projection.apply_events([
+        RunEvent("r1", 1, EventKind.RUN_STARTED, {"thread_id": "t1", "prompt": "hi"}),
+        RunEvent("r1", 2, EventKind.ERROR_RAISED, {"kind": "ProviderTransportError", "message": "incomplete chunked read"}),
+        RunEvent("r1", 3, EventKind.RUN_FINISHED, {"status": "failed", "outcome": "failure"}),
+        RunEvent("r1", 4, EventKind.RUN_STARTED, {"thread_id": "t1", "resume_gen": 1}),
+    ])
+    assert snap.runs["r1"].status == "running"
+    assert snap.runs["r1"].error == ""
+    assert snap.runs["r1"].outcome is None
+
+    projection.apply_event(
+        RunEvent("r1", 5, EventKind.RUN_FINISHED, {"status": "completed", "outcome": "success"})
+    )
+    assert projection.snapshot.runs["r1"].status == "completed"
+    assert projection.snapshot.runs["r1"].error == ""
