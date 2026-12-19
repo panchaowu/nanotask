@@ -10,12 +10,14 @@ from nanotask.core import (
     Artifact,
     ExecutionTarget,
     PackRegistrar,
+    Store,
     ToolContext,
     ToolResult,
     new_id,
     tool,
 )
 from nanotask.packs.selfdev.diagnostics import run_diagnostics
+from nanotask.packs.selfdev.trace import DEFAULT_TRACE_LIMIT, read_run_trace
 from nanotask.packs.selfdev.worktree import SelfDevManager
 
 ReloadCallback = Callable[[str], Awaitable[dict[str, Any]]]
@@ -86,12 +88,14 @@ class SelfDevPack:
         target: ExecutionTarget,
         *,
         read_only: bool = False,
+        store: Store | None = None,
         manager: SelfDevManager | None = None,
         self_dev_enabled: bool = False,
         on_reload: ReloadCallback | None = None,
     ) -> None:
         self.target = target
         self.read_only = read_only
+        self.store = store
         self.manager = manager
         self.self_dev_enabled = self_dev_enabled
         self.on_reload = on_reload
@@ -139,6 +143,8 @@ class SelfDevPack:
 
         registrar.add_tool(read_lints)
         registrar.add_tool(todo_write)
+        if self.store is not None:
+            self._register_trace_tool(registrar, self.store)
 
         if self.read_only:
             return
@@ -158,6 +164,45 @@ class SelfDevPack:
                 return json.dumps(res, ensure_ascii=False)
 
             registrar.add_tool(selfdev_reload)
+
+    @staticmethod
+    def _register_trace_tool(registrar: PackRegistrar, store: Store) -> None:
+        @tool(
+            name="inspect_run_trace",
+            description=(
+                "Summarize stored run and checkpoint diagnostics with a page of event metadata. "
+                "Omit run_id for the current run; other runs must belong to this thread. "
+                "The page limit is capped at 50. Use next_after_seq as after_seq "
+                "to continue when has_more is true."
+            ),
+            read_only=True,
+        )
+        async def inspect_run_trace(
+            run_id: str = "",
+            after_seq: int = 0,
+            limit: int = DEFAULT_TRACE_LIMIT,
+            ctx: ToolContext | None = None,
+        ) -> ToolResult:
+            if ctx is None:
+                return ToolResult.error("run context is required", name="inspect_run_trace")
+            run_id = ctx.run_id if run_id == "" else run_id
+            try:
+                report = await read_run_trace(
+                    store,
+                    run_id,
+                    after_seq=after_seq,
+                    limit=limit,
+                    thread_id=ctx.state.thread_id if run_id != ctx.run_id else None,
+                )
+            except ValueError as exc:
+                return ToolResult.error(str(exc), call_id=ctx.call_id, name="inspect_run_trace")
+            return ToolResult.ok(
+                json.dumps(report, ensure_ascii=False, separators=(",", ":")),
+                call_id=ctx.call_id,
+                name="inspect_run_trace",
+            )
+
+        registrar.add_tool(inspect_run_trace)
 
     @staticmethod
     def _register_worktree_tool(

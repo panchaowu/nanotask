@@ -146,10 +146,11 @@ class ContextPack:
             )
 
             folded_info = ""
+            folded = False
             if fold_completed_phase:
-                before = len(ctx.state.messages)
-                ctx.state.messages = build_structured_handoff(
-                    ctx.state.messages,
+                before = ctx.state.messages
+                after = build_structured_handoff(
+                    before,
                     pinned_facts=ctx.state.pinned_facts,
                     extra_slots=extra_slots,
                     custom_summary=fold_summary or replan_reason,
@@ -159,7 +160,11 @@ class ContextPack:
                     run_id=ctx.run_id,
                     current_turn=ctx.turn,
                 )
-                folded_info = f" Folded phase context {before} -> {len(ctx.state.messages)} messages."
+                folded = after != before
+                if folded:
+                    ctx.state.messages = after
+                    _emit_compaction(ctx, source="mission_update")
+                    folded_info = f"Folded phase context {len(before)} -> {len(after)} messages."
 
             return ToolResult.ok(
                 json.dumps(
@@ -168,8 +173,8 @@ class ContextPack:
                         "phases": len(ledger.phases),
                         "discoveries": len(ledger.discoveries),
                         "dead_ends": len(ledger.dead_ends),
-                        "folded": bool(fold_completed_phase),
-                        "note": folded_info.strip(),
+                        "folded": folded,
+                        "note": folded_info,
                     },
                     ensure_ascii=False,
                 ),
@@ -191,6 +196,9 @@ class ContextPack:
             cleaned = fact.strip()
             if cleaned and cleaned not in ctx.state.pinned_facts:
                 ctx.state.pinned_facts.append(cleaned)
+                ctx.emit_artifact(
+                    Artifact(id=new_id("pin"), kind="context.pinned", title="Pinned Fact", data={"fact": cleaned})
+                )
             return f"Pinned fact ({len(ctx.state.pinned_facts)} total)."
 
         @tool(
@@ -198,10 +206,10 @@ class ContextPack:
             description="Proactively fold earlier exploratory history into a structured anti-amnesia checkpoint.",
         )
         async def context_checkpoint(summary: str, ctx: ToolContext) -> str:
-            before = len(ctx.state.messages)
+            before = ctx.state.messages
             ledger = MissionLedger.from_dict(ctx.state.pack_data.get("mission"))
-            ctx.state.messages = build_structured_handoff(
-                ctx.state.messages,
+            after = build_structured_handoff(
+                before,
                 pinned_facts=ctx.state.pinned_facts,
                 extra_slots=extra_slots,
                 custom_summary=summary,
@@ -211,9 +219,19 @@ class ContextPack:
                 run_id=ctx.run_id,
                 current_turn=ctx.turn,
             )
-            return f"Folded context from {before} to {len(ctx.state.messages)} messages."
+            if after == before:
+                return "No context folded."
+            ctx.state.messages = after
+            _emit_compaction(ctx, source="context_checkpoint")
+            return f"Folded context from {len(before)} to {len(after)} messages."
 
         registrar.add_tool(mission_update)
         registrar.add_tool(search_run_archive)
         registrar.add_tool(pin_fact)
         registrar.add_tool(context_checkpoint)
+
+
+def _emit_compaction(ctx: ToolContext, *, source: str) -> None:
+    ctx.emit_artifact(
+        Artifact(id=new_id("compact"), kind="context.compacted", title="Context Compacted", data={"source": source})
+    )

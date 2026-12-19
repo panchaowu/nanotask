@@ -9,6 +9,7 @@ from typing import Any
 
 from nanotask.core.budget import BudgetExceededError, BudgetTracker, RunBudget
 from nanotask.core.cancellation import CancellationToken, RunCancelledError
+from nanotask.core.checkpoint import snapshot_run
 from nanotask.core.events import EventBus, EventKind, RunEvent
 from nanotask.core.hooks import HookAction, HookDecision, HookPipeline
 from nanotask.core.protocols import ContextAssembler, ExitVerifier, Provider, Store
@@ -81,9 +82,18 @@ class RunEngine:
         tracker.usage = state.usage
         tracker.last_input_tokens = state.last_input_tokens
         tracker.last_cached_tokens = state.last_cached_tokens
-        approved = set(approved_call_ids or ())
+        approval = state.pending_approval
+        if approval is not None:
+            if approved_call_ids != {approval.tool_call.id}:
+                return self.result_for_state(state)
+            state.pending_approval = None
+        elif approved_call_ids:
+            raise ValueError("no matching pending tool approval")
 
         state.status = RunStatus.RUNNING
+        state.outcome = None
+        state.final_text = ""
+        state.error = None
         user_msgs = [m for m in state.messages if m.role == "user"]
         latest_user_msg = user_msgs[-1] if user_msgs else None
         latest_user_prompt = (
@@ -108,7 +118,7 @@ class RunEngine:
                 "prompt": latest_user_prompt,
             },
         )
-        if (latest_user_prompt or latest_attachments) and state.turn == 0:
+        if (latest_user_prompt or latest_attachments) and state.turn == state.resume_generation == 0:
             await self._emit(
                 state,
                 EventKind.USER_MESSAGE,
@@ -117,13 +127,16 @@ class RunEngine:
         await self.hooks.emit_before_run(state)
 
         try:
-            if state.pending_tool_calls:
-                paused = await self._run_pending_tools(state, token, approved)
-                if paused:
-                    return self._to_result(state)
+            await self.store.save_run_summary(state)
+            if state.turn == state.resume_generation == 0:
                 await self._save_checkpoint(state, {})
+            if state.pending_tool_calls:
+                paused = await self._run_pending_tools(state, token, approval)
+                await self._save_checkpoint(state, {})
+                if paused:
+                    return self.result_for_state(state)
 
-            await self._loop(state, tracker, token, approved)
+            await self._loop(state, tracker, token)
         except RunCancelledError as exc:
             state.finish(RunOutcome.CANCELLED, error=exc.reason)
         except BudgetExceededError as exc:
@@ -142,14 +155,13 @@ class RunEngine:
                     EventKind.RUN_FINISHED,
                     {"status": state.status.value, "outcome": state.outcome.value if state.outcome else None},
                 )
-        return self._to_result(state)
+        return self.result_for_state(state)
 
     async def _loop(
         self,
         state: RunState,
         tracker: BudgetTracker,
         cancel: CancellationToken,
-        approved: set[str],
     ) -> None:
         while not state.is_terminal:
             cancel.raise_if_cancelled()
@@ -196,7 +208,7 @@ class RunEngine:
                 continue
 
             state.pending_tool_calls = list(response.tool_calls)
-            paused = await self._run_pending_tools(state, cancel, approved)
+            paused = await self._run_pending_tools(state, cancel)
             if paused:
                 await self._save_checkpoint(state, prompt_ctx.manifest)
                 return
@@ -266,17 +278,18 @@ class RunEngine:
         return True
 
     async def _run_pending_tools(
-        self, state: RunState, cancel: CancellationToken, approved: set[str]
+        self, state: RunState, cancel: CancellationToken, approval: ApprovalRequest | None = None
     ) -> bool:
         remaining = list(state.pending_tool_calls)
         state.pending_tool_calls = []
 
+        grant = (approval.hook_name, approval.tool_call) if approval else None
         if len(remaining) > 1 and all(self._is_read_only(c.name) for c in remaining):
-            return await self._run_concurrent_reads(state, remaining, cancel, approved)
+            return await self._run_concurrent_reads(state, remaining, cancel, grant)
 
         for idx, call in enumerate(remaining):
             cancel.raise_if_cancelled()
-            paused = await self._execute_one_tool(state, call, cancel, approved, remaining[idx:])
+            paused = await self._execute_one_tool(state, call, cancel, grant if idx == 0 else None, remaining[idx:])
             if paused:
                 return True
         return False
@@ -286,17 +299,18 @@ class RunEngine:
         state: RunState,
         calls: list[ToolCall],
         cancel: CancellationToken,
-        approved: set[str],
+        grant: tuple[str, ToolCall] | None,
     ) -> bool:
         gated: list[tuple[ToolCall, HookDecision]] = []
+        pause: tuple[ToolCall, HookDecision, list[ToolCall]] | None = None
         for idx, call in enumerate(calls):
-            if call.id in approved:
-                gated.append((call, HookDecision.allow()))
-                continue
-            decision, updated = await self.hooks.run_before_tool(state, call, emit=self._emitter(state))
+            cancel.raise_if_cancelled()
+            decision, updated = await self.hooks.run_before_tool(
+                state, call, emit=self._emitter(state), approval=grant if idx == 0 else None,
+            )
             if decision.action == HookAction.PAUSE_FOR_APPROVAL:
-                await self._pause_for_approval(state, updated, decision, calls[idx:])
-                return True
+                pause = (updated, decision, [updated, *calls[idx + 1:]])
+                break
             if self._apply_control_decision(state, decision):
                 return True
             gated.append((updated, decision))
@@ -310,6 +324,9 @@ class RunEngine:
         for (call, _), raw_res in zip(gated, results, strict=True):
             final_res = await self.hooks.run_after_tool(state, call, raw_res, emit=self._emitter(state))
             await self._record_tool_result(state, final_res)
+        if pause is not None:
+            await self._pause_for_approval(state, *pause)
+            return True
         return False
 
     async def _execute_one_tool(
@@ -317,14 +334,10 @@ class RunEngine:
         state: RunState,
         call: ToolCall,
         cancel: CancellationToken,
-        approved: set[str],
+        grant: tuple[str, ToolCall] | None,
         tail: list[ToolCall],
     ) -> bool:
-        if call.id in approved:
-            approved.discard(call.id)
-            decision, updated = HookDecision.allow(), call
-        else:
-            decision, updated = await self.hooks.run_before_tool(state, call, emit=self._emitter(state))
+        decision, updated = await self.hooks.run_before_tool(state, call, emit=self._emitter(state), approval=grant)
 
         if decision.action == HookAction.PAUSE_FOR_APPROVAL:
             await self._pause_for_approval(state, updated, decision, [updated, *tail[1:]])
@@ -426,6 +439,7 @@ class RunEngine:
             tool_call=call,
             reason=decision.reason,
             risk=risk,
+            hook_name=decision.hook_name,
         )
         state.status = RunStatus.WAITING_APPROVAL
         state.pending_approval = req
@@ -457,26 +471,12 @@ class RunEngine:
             await self._emit(state, EventKind.STEER_RECEIVED, {"turn": state.turn, "text": text})
 
     async def _save_checkpoint(self, state: RunState, manifest: dict[str, Any]) -> None:
-        snapshot: dict[str, Any] = {
-            "turn": state.turn,
-            "status": state.status.value,
-            "message_count": len(state.messages),
-            "pinned_facts": list(state.pinned_facts),
-            "pending_tool_calls": [
-                {"id": c.id, "name": c.name, "arguments": c.arguments} for c in state.pending_tool_calls
-            ],
-            "usage": {
-                "input": state.usage.input_tokens,
-                "output": state.usage.output_tokens,
-                "cached": state.usage.cached_tokens,
-            },
-        }
         cp = Checkpoint(
             run_id=state.run_id,
             turn=state.turn,
             event_seq=state.last_event_seq,
             status=state.status,
-            state_snapshot=snapshot,
+            state_snapshot=snapshot_run(state),
             context_manifest=manifest,
         )
         await self.store.save_checkpoint(cp)
@@ -500,7 +500,7 @@ class RunEngine:
         return event
 
     @staticmethod
-    def _to_result(state: RunState) -> RunResult:
+    def result_for_state(state: RunState) -> RunResult:
         return RunResult(
             run_id=state.run_id,
             status=state.status,

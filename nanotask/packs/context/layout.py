@@ -86,6 +86,7 @@ class CacheFirstContextAssembler:
         # Step 4 (L3): Active-model semantic compaction (with deterministic fallback) at hard threshold
         mission = MissionLedger.from_dict(state.pack_data.get("mission"))
         if occupancy >= self.hard_handoff_ratio:
+            before = state.messages
             if self.compaction_provider is not None:
                 folded, _ = await semantic_compact_with_provider(
                     self.compaction_provider,
@@ -113,7 +114,7 @@ class CacheFirstContextAssembler:
                     run_id=state.run_id,
                     current_turn=state.turn,
                 )
-            l3_folded = True
+            l3_folded = state.messages != before
             estimated_tokens = self._estimate_occupancy_tokens(state, force_recount=True)
             occupancy = estimated_tokens / max(1, self.context_window_tokens)
 
@@ -132,6 +133,7 @@ class CacheFirstContextAssembler:
         manifest = {
             "turn": state.turn,
             "estimated_tokens": estimated_tokens,
+            "context_window_tokens": self.context_window_tokens,
             "last_real_input_tokens": state.last_input_tokens,
             "last_cached_tokens": state.last_cached_tokens,
             "occupancy_pct": round(occupancy * 100.0, 1),
@@ -139,6 +141,7 @@ class CacheFirstContextAssembler:
             "decayed_images": decayed_images,
             "l2_cleared": l2_cleared,
             "l3_folded": l3_folded,
+            "pinned_facts": list(state.pinned_facts),
         }
         return PromptContext(
             system_prompt=state.system_prompt,

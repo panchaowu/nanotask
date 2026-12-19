@@ -508,6 +508,7 @@ export function App() {
             attachments: atts,
           })
         }
+        onResume={(runId) => send("cmd.run.resume", { run_id: runId })}
         onSteer={(text) =>
           activeRun && send("cmd.run.steer", { run_id: activeRun.run_id, text })
         }

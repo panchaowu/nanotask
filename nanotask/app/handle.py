@@ -31,7 +31,7 @@ class RunHandle:
         state: RunState,
         cancel_token: CancellationToken,
         event_bus: EventBus,
-        task: asyncio.Task[RunResult],
+        task: asyncio.Future[RunResult],
         on_resume_factory: Callable[[RunState, set[str] | None], asyncio.Task[RunResult]] | None = None,
     ) -> None:
         self._engine = engine
@@ -40,6 +40,8 @@ class RunHandle:
         self._event_bus = event_bus
         self._task = task
         self._on_resume_factory = on_resume_factory
+        self._before_restart: Callable[[], None] | None = None
+        self._after_restart: Callable[[], None] | None = None
 
     @property
     def run_id(self) -> str:
@@ -63,8 +65,12 @@ class RunHandle:
     async def wait(self) -> RunResult:
         return await self._task
 
-    def add_done_callback(self, callback: Callable[[asyncio.Task[RunResult]], None]) -> None:
+    def add_done_callback(self, callback: Callable[[asyncio.Future[RunResult]], None]) -> None:
         self._task.add_done_callback(callback)
+
+    def bind_restart(self, before: Callable[[], None], after: Callable[[], None]) -> None:
+        """Install supervisor lifecycle callbacks for each in-place restart."""
+        self._before_restart, self._after_restart = before, after
 
     def events(self) -> AsyncIterator[RunEvent]:
         return self._event_bus.subscribe(run_id=self.run_id)
@@ -73,9 +79,9 @@ class RunHandle:
         """Approve the pending tool call and resume execution from the saved checkpoint."""
         pending = self.state.pending_approval
         target_id = call_id or (pending.tool_call.id if pending is not None else "")
-        if not target_id:
-            raise RuntimeError("no pending tool approval to approve")
-        self.state.pending_approval = None
+        if pending is None or target_id != pending.tool_call.id:
+            raise RuntimeError("no matching pending tool approval")
+        self._prepare_restart(RunStatus.WAITING_APPROVAL)
         self.state.resume_generation += 1
         return self._restart(approved_call_ids={target_id})
 
@@ -84,6 +90,7 @@ class RunHandle:
         pending = self.state.pending_approval
         if pending is None:
             raise RuntimeError("no pending tool approval to reject")
+        self._prepare_restart(RunStatus.WAITING_APPROVAL)
         rejected_call = pending.tool_call
         self.state.pending_approval = None
         if self.state.pending_tool_calls and self.state.pending_tool_calls[0].id == rejected_call.id:
@@ -99,6 +106,7 @@ class RunHandle:
 
     def provide_human_input_and_resume(self, text: str) -> RunHandle:
         """Resume a NEED_HUMAN paused run after the user resolves an external blocker (e.g. captcha)."""
+        self._prepare_restart(RunStatus.NEED_HUMAN)
         self.state.messages.append(
             Message(role="user", parts=(TextPart(text),), turn=self.state.turn, metadata={"human_input": True})
         )
@@ -120,6 +128,12 @@ class RunHandle:
             deps=dict(self.state.deps),
         )
 
+    def _prepare_restart(self, status: RunStatus) -> None:
+        if not self.done or self.status != status:
+            raise RuntimeError(f"run is not paused in {status.value} status")
+        if self._before_restart is not None:
+            self._before_restart()
+
     def _restart(self, *, approved_call_ids: set[str] | None) -> RunHandle:
         if self._on_resume_factory is not None:
             self._task = self._on_resume_factory(self.state, approved_call_ids)
@@ -132,4 +146,6 @@ class RunHandle:
                     approved_call_ids=approved_call_ids,
                 )
             )
+        if self._after_restart is not None:
+            self._after_restart()
         return self

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import fnmatch
+import os
 import shlex
 from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
@@ -43,6 +44,19 @@ class LocalTarget:
                 return fh.read(max_bytes) if max_bytes is not None else fh.read()
 
         return await asyncio.to_thread(_read)
+
+    async def validate_write_path(self, path: str) -> str:
+        """Validate a prospective write without modifying disk."""
+        if os.name == "nt" and any(
+            part not in {".", ".."} and (":" in part or part.endswith((" ", ".")))
+            for part in Path(path).parts if part != Path(path).anchor
+        ):
+            raise SandboxViolationError(f"ambiguous Windows path: {path}")
+        resolved = self.sandbox.resolve(path, write=True)
+        for parent in resolved.parents:
+            if parent.exists() and not parent.is_dir():
+                raise NotADirectoryError(str(parent))
+        return os.path.normcase(resolved).replace(os.sep, "/")
 
     async def write_bytes(self, path: str, data: bytes) -> None:
         target = self.sandbox.resolve(path, write=True, must_exist=False)
@@ -172,7 +186,7 @@ class SSHTarget:
         raw = PurePosixPath(path)
         combined = raw if raw.is_absolute() else PurePosixPath(self.workspace) / raw
         normalized = _normalize_posix(combined)
-        inside = normalized == self.workspace or normalized.startswith(f"{self.workspace}/")
+        inside = normalized == self.workspace or normalized.startswith(f"{self.workspace.rstrip('/')}/")
         if not inside:
             if write and not self.allow_outside_write:
                 raise SandboxViolationError(f"remote path escapes workspace: {path}")
@@ -180,9 +194,33 @@ class SSHTarget:
                 raise SandboxViolationError(f"remote path escapes workspace: {path}")
         if write and inside:
             rel = normalized.removeprefix(self.workspace).lstrip("/")
-            if any(part == ".git" for part in PurePosixPath(rel).parts):
+            if any(part.casefold() == ".git" for part in PurePosixPath(rel).parts):
                 raise SandboxViolationError("writes inside .git are forbidden")
         return normalized
+
+    async def validate_workspace_path(self, path: str, *, write: bool = False) -> str:
+        """Check containment and reject remote symlinks below the workspace root."""
+        remote = self.resolve_remote_path(path, write=write)
+        root = PurePosixPath(self.workspace)
+        requested = PurePosixPath(remote)
+        if not requested.is_relative_to(root):
+            raise SandboxViolationError(f"path escapes workspace: {path}")
+        checks = []
+        for entry in (requested, *requested.parents):
+            if entry == root:
+                break
+            quoted = shlex.quote(str(entry))
+            checks.append(f"[ ! -L {quoted} ]")
+            if entry != requested:
+                checks.append(f"{{ [ ! -e {quoted} ] || [ -d {quoted} ]; }}")
+        if checks:
+            result = await self._ssh_exec(" && ".join(checks))
+            if result.exit_code != 0 or result.timed_out:
+                raise SandboxViolationError(f"cannot validate remote path: {path}")
+        return remote
+
+    async def validate_write_path(self, path: str) -> str:
+        return await self.validate_workspace_path(path, write=True)
 
     async def _ssh_exec(
         self,
@@ -261,14 +299,19 @@ class SSHTarget:
     async def stat(self, path: str) -> FileStat:
         remote = self.resolve_remote_path(path, write=False)
         q = shlex.quote(remote)
-        cmd = f"if [ -d {q} ]; then echo D 0; elif [ -f {q} ]; then echo F $(wc -c < {q}); else echo N 0; fi"
+        cmd = (
+            f"if [ -d {q} ]; then echo D 0; elif [ -f {q} ]; then size=$(wc -c < {q}) && echo F $size; "
+            f"elif [ -e {q} ] || [ -L {q} ]; then echo E 0; else echo N 0; fi"
+        )
         res = await self._ssh_exec(cmd)
         parts = res.stdout.strip().split()
         kind = parts[0] if parts else "N"
+        if res.exit_code != 0 or res.timed_out or len(parts) != 2 or kind not in {"D", "F", "E", "N"}:
+            raise OSError(f"remote stat failed ({remote}): {res.stderr.strip()}")
         size = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 0
         return FileStat(
             path=remote,
-            exists=kind in {"D", "F"},
+            exists=kind != "N",
             is_dir=kind == "D",
             is_file=kind == "F",
             size=size,

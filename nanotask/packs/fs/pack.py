@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import re
-
 from nanotask.core import Artifact, ExecutionTarget, PackRegistrar, ToolContext, ToolResult, tool
-from nanotask.packs.fs.patch import apply_hunks, unified_diff
+from nanotask.packs.fs.apply import apply_patch
+from nanotask.packs.fs.patch import unified_diff
+from nanotask.platform.grep import grep_target
 
 
 class FsPack:
@@ -50,8 +50,11 @@ class FsPack:
             return "\n".join(matches[:500]) or "(no matches)"
 
         @tool(name="grep", description="Search regex pattern across text files in the workspace.", read_only=True, idempotent=True)
-        async def grep_files(pattern: str, glob_pattern: str = "*", max_matches: int = 100) -> str:
-            return await _grep_target(target, pattern, glob_pattern, max_matches)
+        async def grep_files(
+            pattern: str, glob_pattern: str = "*", max_matches: int = 100, root: str = ".",
+            ctx: ToolContext | None = None,
+        ) -> str:
+            return await grep_target(target, pattern, glob_pattern, max_matches, root=root, cancel=ctx.cancel if ctx else None)
 
         registrar.add_tool(read_file)
         registrar.add_tool(list_dir)
@@ -93,17 +96,20 @@ class FsPack:
                 ctx.emit_artifact(Artifact(kind="diff", title=f"edit {path}", path=path, data={"diff": diff}))
             return ToolResult.ok(f"Edited {path} ({count if replace_all else 1} replacement(s))", name="edit")
 
-        @tool(name="apply_patch", description="Apply a unified diff patch to a file in the workspace.")
-        async def patch_file(path: str, patch: str, ctx: ToolContext) -> ToolResult:
-            before = ""
-            st = await target.stat(path)
-            if st.exists and st.is_file:
-                before = (await target.read_bytes(path)).decode("utf-8")
-            after = apply_hunks(before, patch)
-            await target.write_bytes(path, after.encode("utf-8"))
-            diff = unified_diff(path, before, after)
-            ctx.emit_artifact(Artifact(kind="diff", title=f"patch {path}", path=path, data={"diff": diff}))
-            return ToolResult.ok(f"Patched {path} cleanly", call_id=ctx.call_id, name="apply_patch")
+        @tool(
+            name="apply_patch",
+            description=(
+                "Apply a Codex patch (*** Begin Patch / *** End Patch) with Add File, Update File, "
+                "optional Move to, and Delete File sections. For a legacy single-file unified diff, pass path as well."
+            ),
+            parameters={
+                "type": "object", "additionalProperties": False, "required": ["patch"],
+                "properties": {"path": {"type": "string"}, "patch": {"type": "string"}},
+            },
+        )
+        async def patch_file(path: str = "", patch: str = "", ctx: ToolContext | None = None) -> ToolResult:
+            # Keep path, patch positional order for legacy single-file callers.
+            return await apply_patch(target, path, patch, ctx)
 
         @tool(name="move", description="Move or rename a file within the workspace.")
         async def move_file(src: str, dst: str) -> str:
@@ -120,27 +126,3 @@ class FsPack:
         registrar.add_tool(patch_file)
         registrar.add_tool(move_file)
         registrar.add_tool(delete_file)
-
-
-async def _grep_target(
-    target: ExecutionTarget, pattern: str, glob_pattern: str, max_matches: int
-) -> str:
-    rx = re.compile(pattern)
-    files = await target.glob(glob_pattern)
-    hits: list[str] = []
-    for file_path in files:
-        st = await target.stat(file_path)
-        if not st.is_file or st.size > 2_000_000:
-            continue
-        try:
-            raw = await target.read_bytes(file_path)
-        except OSError:
-            continue
-        if b"\x00" in raw[:1024]:
-            continue
-        for line_no, line in enumerate(raw.decode("utf-8", errors="replace").splitlines(), start=1):
-            if rx.search(line):
-                hits.append(f"{file_path}:{line_no}:{line}")
-                if len(hits) >= max_matches:
-                    return "\n".join(hits) + f"\n... (capped at {max_matches} matches)"
-    return "\n".join(hits) or "(no matches)"

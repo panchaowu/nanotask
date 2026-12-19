@@ -31,6 +31,8 @@ const SAMPLE_FIXTURE_JSONL = [
     kind: "context.built",
     payload: {
       estimated_tokens: 12000,
+      total_tokens: 120,
+      compactions: 2,
       last_real_input_tokens: 10000,
       last_cached_tokens: 8000,
       occupancy_pct: 9.4,
@@ -99,6 +101,34 @@ describe("NanoTask V2 Full WebUI (Offline Fixture Replay + Tabs + Settings + Aut
   beforeEach(() => {
     useAppStore.getState().reset();
     window.localStorage.clear();
+  });
+
+  it.each(["interrupted", "failed", "cancelled"])("resumes a %s run by ID", async (status) => {
+    const wsSend = vi.spyOn(NanoTaskWSClient.prototype, "send").mockImplementation(() => {});
+    const connect = vi.spyOn(NanoTaskWSClient.prototype, "connect").mockImplementation(() => {});
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(Response.json({}));
+    try {
+      render(<App />);
+      await waitFor(() => expect(connect).toHaveBeenCalled());
+      act(() => useAppStore.getState().applyFixtureJsonl(SAMPLE_FIXTURE_JSONL + "\n" + JSON.stringify({
+        run_id: "run_demo", seq: 10, kind: "run.finished", payload: { status }, timestamp: "",
+      })));
+      expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Resume Checkpoint" }));
+      expect(wsSend).toHaveBeenCalledWith({ type: "cmd.run.resume", payload: { run_id: "run_demo" } });
+    } finally {
+      wsSend.mockRestore();
+      connect.mockRestore();
+      fetchMock.mockRestore();
+    }
+  });
+
+  it("renders cumulative tokens and L2/L3 compactions from the context event", () => {
+    useAppStore.getState().applyFixtureJsonl(SAMPLE_FIXTURE_JSONL);
+    render(<App />);
+    fireEvent.click(screen.getByRole("button", { name: /^context$/i }));
+    expect(screen.getByText("Total Tokens: 120")).toBeInTheDocument();
+    expect(screen.getByText("L2/L3 Compactions: 2")).toBeInTheDocument();
   });
 
   it("shows AuthGate only when server responds 401 (opt-in token mode)", async () => {

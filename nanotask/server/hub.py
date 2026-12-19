@@ -44,7 +44,9 @@ from nanotask.server.protocol import (
     ClientCommand,
     HostView,
     MCPServerView,
+    MissionView,
     ProviderSettingsView,
+    RunView,
     ServerMessage,
     SettingsView,
 )
@@ -119,6 +121,8 @@ class ControlPlaneHub:
         self._selfdev_managers: dict[str, SelfDevManager] = {}
         self.reload_requested: bool = False
         self._reload_trigger: Callable[[], None] | None = None
+        self._reload_task: asyncio.Task[None] | None = None
+        self._fork_contexts: dict[str, dict[str, Any]] = {}
         self._harness_factory = harness_factory
         self._host_harnesses: dict[tuple[str, bool], Harness] = {}
         self._host_probe_state: dict[str, tuple[bool, str, str]] = {"local": (True, "", "")}
@@ -157,6 +161,10 @@ class ControlPlaneHub:
         await self._hydrate_hosts_state(store)
         await self._probe_provider(broadcast=False)
 
+        for thread_row in await store.list_threads():
+            config = thread_row["config"]
+            if "fork" in config:
+                self._register_fork(str(thread_row["id"]), str(thread_row["title"]), config, select=False)
         runs = await store.list_runs()
         for row in reversed(runs[:max_runs]):
             rid = str(row["id"])
@@ -164,12 +172,19 @@ class ControlPlaneHub:
             snap_meta = await store.get_pack_state("run", rid, "server", "snapshot")
             snap_id = str(snap_meta[1].get("snapshot_id", "")) if snap_meta else ""
             snap_backend = str(snap_meta[1].get("backend", "")) if snap_meta else ""
-            self.projection.register_run(
+            checkpoint = await store.load_latest_checkpoint(rid)
+            cp_data = checkpoint.state_snapshot if checkpoint else {}
+            pack_data = cp_data.get("pack_data", {})
+            meta_record = await store.get_pack_state("run", rid, "server", "metadata")
+            meta = meta_record[1] if meta_record else cp_data.get("metadata", {}) or pack_data.get("server_run", {})
+            view = self.projection.register_run(
                 rid,
                 tid,
                 parent_run_id=row.get("parent_run_id"),
-                host_id="local",
-                workspace=self.harness.target.workspace if self.harness.target else ".",
+                host_id=str(meta.get("host_id", "local")),
+                workspace=str(meta.get("workspace", self.harness.target.workspace if self.harness.target else ".")),
+                role=str(meta.get("role", "")),
+                background=bool(meta.get("background", False)),
                 model=self._settings.provider.model,
                 system_prompt=self.harness.system_prompt,
                 tools=list(self.harness.engine.tools.names()),
@@ -178,6 +193,18 @@ class ControlPlaneHub:
             )
             events = await store.list_events(rid)
             self.projection.apply_events(events)
+            if view.mission is None and (mission := pack_data.get("mission")):
+                view.mission = MissionView.model_validate(mission)
+            pins = await store.get_pack_state("run", rid, "server", "ui_pins")
+            view.context.pinned_facts = list(dict.fromkeys([
+                *cp_data.get("pinned_facts", []), *view.context.pinned_facts,
+                *(pins[1].get("facts", []) if pins else []),
+            ]))
+            view.status = str(row["status"])
+            view.outcome = row.get("outcome")
+            view.error = row.get("error") or view.error
+            if view.status in {"completed", "failed", "cancelled", "interrupted"}:
+                view.final_text = str(row.get("final_text") or "")
 
     def _host_views(self) -> list[HostView]:
         statuses: list[HostView] = []
@@ -316,63 +343,7 @@ class ControlPlaneHub:
 
     async def _handle_run_command(self, kind: str, p: dict[str, Any]) -> dict[str, Any]:
         if kind == "cmd.run.start":
-            prompt = str(p.get("prompt", "")).strip()
-            raw_attachments = p.get("attachments")
-            att_list = raw_attachments if isinstance(raw_attachments, list) else []
-            if not prompt and not att_list:
-                raise ValueError("prompt or attachments required")
-            host_id = str(p.get("host_id") or self.projection.snapshot.active_host_id or "local")
-            read_only = bool(p.get("read_only", False))
-            thread_id = str(p.get("thread_id") or self.projection.snapshot.active_thread_id or new_id("thread"))
-            active_harness = self._harness_for_host(host_id, read_only=read_only)
-            ws_path = active_harness.target.workspace if active_harness.target else "."
-            snap_id = ""
-            snap_backend = ""
-            if active_harness.target is not None:
-                try:
-                    snap_rec = await self.snapshots.create_snapshot(
-                        active_harness.target, host_id=host_id, label=(prompt or "attachments")[:80]
-                    )
-                    snap_id = snap_rec.snapshot_id
-                    snap_backend = snap_rec.backend
-                except Exception:
-                    snap_id = ""
-                    snap_backend = ""
-
-            extra_parts, display_chips = await self._resolve_attachments(active_harness.target, att_list)
-            prior_messages = self._collect_thread_prior_messages(thread_id)
-            effective_prompt = prompt or "Please inspect the attached context."
-            handle = self.supervisor.start(
-                active_harness,
-                effective_prompt,
-                workspace_id=f"{host_id}:{ws_path}",
-                parts=tuple(extra_parts),
-                user_metadata={"display_prompt": prompt, "attachments": display_chips},
-                prior_messages=prior_messages,
-                thread_id=thread_id,
-            )
-            if snap_id and isinstance(self.harness.store, SQLiteStore):
-                await self.harness.store.set_pack_state(
-                    "run",
-                    handle.run_id,
-                    "server",
-                    "snapshot",
-                    {"snapshot_id": snap_id, "backend": snap_backend},
-                )
-            self.projection.register_run(
-                handle.run_id,
-                handle.state.thread_id,
-                prompt=prompt,
-                host_id=host_id,
-                workspace=ws_path,
-                model=self._settings.provider.model,
-                system_prompt=active_harness.system_prompt,
-                tools=list(active_harness.engine.tools.names()),
-                checkpoint_snapshot_id=snap_id,
-                checkpoint_backend=snap_backend,
-            )
-            await self._broadcast_snapshot()
-            return {"ok": True, "run_id": handle.run_id, "thread_id": handle.state.thread_id, "snapshot_id": snap_id}
+            return await self._start_run(p)
         if kind == "cmd.run.cancel":
             run_id = str(p.get("run_id", ""))
             reason = str(p.get("reason", "user cancelled"))
@@ -386,38 +357,204 @@ class ControlPlaneHub:
             handle = self._require_handle(str(p.get("run_id", "")))
             handle.steer(str(p.get("text", "")))
             return {"ok": True}
+        if kind == "cmd.run.resume":
+            return await self._resume_run(p)
         if kind == "cmd.run.fork":
-            run_id = str(p.get("run_id", ""))
-            handle = self._require_handle(run_id)
-            at_turn = int(p["at_turn"]) if "at_turn" in p and p["at_turn"] is not None else None
-            forked = handle.fork_state(at_turn=at_turn)
-            new_tid = new_id("thread")
-            self.projection.upsert_thread(
-                new_tid,
-                host_id=self.projection.snapshot.active_host_id,
-                workspace=self.hosts.get_config(self.projection.snapshot.active_host_id).workspace,
-                title=f"Fork of {run_id[:10]}",
-                select=True,
-            )
-            await self._broadcast_snapshot()
-            return {"ok": True, "thread_id": new_tid, "forked_from": forked.parent_run_id}
+            return await self._fork_run(p)
         raise ValueError(f"unsupported run command: {kind}")
 
-    def _collect_thread_prior_messages(self, thread_id: str) -> list[Message]:
-        """Collect previous user/assistant turns in the same session for multi-turn conversation memory."""
+    async def _start_run(self, p: dict[str, Any]) -> dict[str, Any]:
+        prompt = str(p.get("prompt", "")).strip()
+        raw_attachments = p.get("attachments")
+        att_list = raw_attachments if isinstance(raw_attachments, list) else []
+        if not prompt and not att_list:
+            raise ValueError("prompt or attachments required")
+        thread_id = str(p.get("thread_id") or self.projection.snapshot.active_thread_id or new_id("thread"))
+        thread = self.projection.snapshot.threads.get(thread_id)
+        host_id = str(p.get("host_id") or (thread.host_id if thread else self.projection.snapshot.active_host_id) or "local")
+        read_only = bool(p.get("read_only", False))
+        active_harness = self._harness_for_host(host_id, read_only=read_only)
+        ws_path = active_harness.target.workspace if active_harness.target else "."
+        snap_id = ""
+        snap_backend = ""
+        if active_harness.target is not None:
+            try:
+                snap_rec = await self.snapshots.create_snapshot(
+                    active_harness.target, host_id=host_id, label=(prompt or "attachments")[:80]
+                )
+                snap_id = snap_rec.snapshot_id
+                snap_backend = snap_rec.backend
+            except Exception:
+                snap_id = ""
+                snap_backend = ""
+
+        extra_parts, display_chips = await self._resolve_attachments(active_harness.target, att_list)
+        prior_messages, mission, facts = self._collect_thread_context(thread_id)
+        effective_prompt = prompt or "Please inspect the attached context."
+        handle = self.supervisor.start(
+            active_harness,
+            effective_prompt,
+            workspace_id=f"{host_id}:{ws_path}",
+            read_only=read_only,
+            parts=tuple(extra_parts),
+            user_metadata={"display_prompt": prompt, "attachments": display_chips},
+            prior_messages=prior_messages,
+            thread_id=thread_id,
+        )
+        view = self.projection.register_run(
+            handle.run_id,
+            handle.state.thread_id,
+            prompt=prompt,
+            host_id=host_id,
+            workspace=ws_path,
+            model=self._settings.provider.model,
+            system_prompt=active_harness.system_prompt,
+            tools=list(active_harness.engine.tools.names()),
+            checkpoint_snapshot_id=snap_id,
+            checkpoint_backend=snap_backend,
+        )
+        if mission is not None:
+            handle.state.pack_data["mission"] = mission.model_dump(mode="json")
+            view.mission = mission.model_copy(deep=True)
+        handle.state.pinned_facts[:] = facts
+        view.context.pinned_facts = list(facts)
+        handle.state.pack_data["server_run"] = {
+            "host_id": host_id, "workspace": ws_path, "role": view.role,
+            "background": view.background, "read_only": read_only,
+        }
+        if snap_id:
+            await self.harness.store.set_pack_state(
+                "run", handle.run_id, "server", "snapshot",
+                {"snapshot_id": snap_id, "backend": snap_backend},
+            )
+        handle.add_done_callback(lambda _: self._schedule_reload_if_idle())
+        await self._broadcast_snapshot()
+        return {"ok": True, "run_id": handle.run_id, "thread_id": handle.state.thread_id, "snapshot_id": snap_id}
+
+    async def _resume_run(self, p: dict[str, Any]) -> dict[str, Any]:
+        run_id = str(p.get("run_id", ""))
+        view = self.projection.snapshot.runs[run_id]
+        if view.status not in {"interrupted", "failed", "cancelled"}:
+            raise ValueError(f"cannot resume a {view.status} run")
+        if view.parent_run_id is not None:
+            raise ValueError("checkpoint resume for scoped child runs is not supported")
+        metadata = await self.harness.store.get_pack_state("run", run_id, "server", "metadata")
+        checkpoint = await self.harness.store.load_latest_checkpoint(run_id)
+        if checkpoint is None:
+            raise ValueError("run has no checkpoint")
+        meta = metadata[1] if metadata else checkpoint.state_snapshot.get("metadata", {})
+        read_only = bool(meta.get("read_only", False))
+        harness = self._harness_for_host(view.host_id, read_only=read_only)
+        if (harness.target.workspace if harness.target else ".") != view.workspace:
+            raise ValueError("the configured workspace no longer matches this checkpoint")
+        handle = await self.supervisor.resume(
+            harness, run_id, prompt=str(p.get("prompt") or ""),
+            workspace_id=f"{view.host_id}:{view.workspace}", read_only=read_only,
+        )
+        handle.state.pinned_facts[:] = list(dict.fromkeys([*handle.state.pinned_facts, *view.context.pinned_facts]))
+        handle.add_done_callback(lambda _: self._schedule_reload_if_idle())
+        self.projection.select_thread(view.thread_id)
+        self.projection.snapshot.active_run_id = run_id
+        await self._broadcast_snapshot()
+        return {"ok": True, "run_id": run_id, "thread_id": view.thread_id}
+
+    async def _fork_run(self, p: dict[str, Any]) -> dict[str, Any]:
+        run_id = str(p.get("run_id", ""))
+        source = self.projection.snapshot.runs[run_id]
+        at_turn = int(p["at_turn"]) if p.get("at_turn") is not None else None
+        if at_turn is not None and not 0 <= at_turn <= source.turn:
+            raise ValueError("fork turn is outside the source run")
+        history, mission, facts = self._collect_thread_context(source.thread_id, before=run_id)
+        prior = self.projection.snapshot.threads[source.thread_id].run_ids
+        ids = prior[:prior.index(run_id)] if run_id in prior else prior[:]
+        history.extend(self._run_history(source, at_turn))
+        if at_turn is None or at_turn == source.turn:
+            mission = source.mission or mission
+            facts = source.context.pinned_facts or facts
+            ids.append(run_id)
+        new_tid = new_id("thread")
+        title = f"Fork of {run_id[:10]}"
+        config = {"host_id": source.host_id, "workspace": source.workspace, "fork": {
+            "run_ids": ids, "history": [[m.role, m.plain_text()] for m in history],
+            "mission": mission.model_dump(mode="json") if mission else None, "facts": facts,
+        }}
+        if isinstance(self.harness.store, SQLiteStore):
+            workspace_id = f"{source.host_id}:{source.workspace}"
+            store = self.harness.store
+            if not any(row["id"] == workspace_id for row in await store.list_workspaces()):
+                await store.upsert_workspace(
+                    workspace_id, name=source.workspace, root_path=source.workspace, host_id=source.host_id,
+                )
+            if not any(row["id"] == source.thread_id for row in await store.list_threads()):
+                await store.upsert_thread(
+                    source.thread_id, workspace_id=workspace_id,
+                    title=self.projection.snapshot.threads[source.thread_id].title,
+                )
+            await self.harness.store.upsert_thread(
+                new_tid, workspace_id=workspace_id, title=title,
+                parent_thread_id=source.thread_id, config=config,
+            )
+        self._register_fork(new_tid, title, config, select=True)
+        await self._broadcast_snapshot()
+        return {"ok": True, "thread_id": new_tid, "forked_from": run_id}
+
+    def _register_fork(self, thread_id: str, title: str, config: dict[str, Any], *, select: bool) -> None:
+        fork = self._fork_contexts[thread_id] = config["fork"]
+        thread = self.projection.upsert_thread(
+            thread_id, host_id=config["host_id"], workspace=config["workspace"], title=title, select=select,
+        )
+        thread.run_ids = list(fork["run_ids"])
+        if select:
+            self.projection.select_thread(thread_id)
+
+    @staticmethod
+    def _run_history(run: RunView, at_turn: int | None = None) -> list[Message]:
+        if at_turn is not None:
+            return [
+                Message.user(item.text, turn=0) if item.role == "user" else Message.assistant(
+                    f"[{item.tool_name}] {item.text[:300]}" if item.role == "tool" else item.text, turn=0,
+                )
+                for item in run.timeline if item.turn <= at_turn and item.text
+                and item.role in {"user", "assistant", "tool"}
+            ]
+        history = [Message.user(run.user_prompt, turn=0)] if run.user_prompt else []
+        if run.final_text:
+            history.append(Message.assistant(run.final_text, turn=0))
+        else:
+            summaries = [f"- {item.tool_name}: {item.text[:300]}" for item in run.timeline if item.role == "tool"]
+            if summaries:
+                history.append(Message.assistant("Completed tool results:\n" + "\n".join(summaries[-5:]), turn=0))
+        return history
+
+    def _collect_thread_context(
+        self, thread_id: str, *, before: str | None = None,
+    ) -> tuple[list[Message], MissionView | None, list[str]]:
         thread = self.projection.snapshot.threads.get(thread_id)
         if thread is None:
-            return []
-        history: list[Message] = []
+            return [], None, []
+        fork = self._fork_contexts.get(thread_id, {})
+        inherited = set(fork.get("run_ids", []))
+        if before in inherited:
+            fork = {}
+            inherited = set()
+        history = [
+            Message.user(text, turn=0) if role == "user" else Message.assistant(text, turn=0)
+            for role, text in fork.get("history", [])
+        ]
+        mission = MissionView.model_validate(fork["mission"]) if fork.get("mission") else None
+        facts: list[str] = list(fork.get("facts", []))
         for rid in thread.run_ids:
+            if rid == before:
+                break
+            if rid in inherited:
+                continue
             run = self.projection.snapshot.runs.get(rid)
             if run is None:
                 continue
-            if run.user_prompt:
-                history.append(Message.user(run.user_prompt, turn=0))
-            if run.final_text:
-                history.append(Message.assistant(run.final_text, turn=0))
-        return history
+            history.extend(self._run_history(run))
+            mission = run.mission or mission
+            facts = run.context.pinned_facts or facts
+        return history, mission, list(facts)
 
     async def _handle_thread_command(self, kind: str, p: dict[str, Any]) -> dict[str, Any]:
         if kind == "cmd.thread.create":
@@ -447,6 +584,7 @@ class ControlPlaneHub:
             return {"ok": True, "thread_id": tid, "title": title}
         if kind == "cmd.thread.delete":
             tid = str(p.get("thread_id", ""))
+            self._fork_contexts.pop(tid, None)
             self.projection.delete_thread(tid)
             if isinstance(self.harness.store, SQLiteStore):
                 await self.harness.store.delete_thread_and_runs(tid)
@@ -783,6 +921,9 @@ class ControlPlaneHub:
         run_view = self.projection.snapshot.runs.get(run_id)
         if run_view is not None and fact not in run_view.context.pinned_facts:
             run_view.context.pinned_facts.append(fact)
+            await self.harness.store.set_pack_state(
+                "run", run_id, "server", "ui_pins", {"facts": list(run_view.context.pinned_facts)},
+            )
             self.projection.snapshot.seq += 1
             await self._broadcast_snapshot()
         return {"ok": True}
@@ -1080,6 +1221,11 @@ class ControlPlaneHub:
             model=child_model or self._settings.provider.model,
             prompt=req.prompt,
         )
+        handle.state.pack_data["server_run"] = {
+            "host_id": child_host_id, "workspace": ws, "role": req.role.name,
+            "background": req.background, "read_only": not req.role.can_write,
+        }
+        handle.add_done_callback(lambda _: self._schedule_reload_if_idle())
         patch = {
             "type": "state.patch",
             "seq": self.projection.snapshot.seq,
@@ -1113,13 +1259,7 @@ class ControlPlaneHub:
                 "message": "Server is not running under `nanotask ui --supervised`. Restart manually or launch with `--supervised`.",
             }
         self.reload_requested = True
-        trigger = self._reload_trigger
-
-        async def _delayed_shutdown() -> None:
-            await asyncio.sleep(0.35)
-            trigger()
-
-        asyncio.create_task(_delayed_shutdown())
+        self._schedule_reload_if_idle()
         return {
             "ok": True,
             "supervised": True,
@@ -1127,7 +1267,29 @@ class ControlPlaneHub:
             "reason": reason,
         }
 
+    def _has_live_runs(self) -> bool:
+        return bool(self.supervisor.active_run_ids()) or any(
+            child.task is not None and not child.task.done() for child in self.subagents.children.values()
+        )
+
+    def _schedule_reload_if_idle(self) -> None:
+        if not self.reload_requested or self._reload_task is not None or self._has_live_runs():
+            return
+
+        async def _delayed_shutdown() -> None:
+            try:
+                await asyncio.sleep(0.35)
+                if not self._has_live_runs() and self._reload_trigger is not None:
+                    self._reload_trigger()
+            finally:
+                self._reload_task = None
+
+        self._reload_task = asyncio.create_task(_delayed_shutdown())
+
     async def close(self) -> None:
+        if self._reload_task is not None:
+            self._reload_task.cancel()
+        self.reload_requested = False
         self.harness.event_bus.remove_listener(self._on_run_event)
         await self.subagents.close_all()
         await self.supervisor.close()

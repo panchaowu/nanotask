@@ -32,6 +32,7 @@ from nanotask.packs import (
     SubagentRegistry,
 )
 from nanotask.platform import LocalTarget, resolve_app_paths
+from nanotask.storage import InMemoryStore
 
 
 def minimal_harness(
@@ -126,7 +127,7 @@ def _make_subagent_pack(
     *,
     exec_target: ExecutionTarget,
     provider: Provider,
-    store: Store | None,
+    store: Store,
     budget: RunBudget | None,
     context_window: int,
     mcp_gateway: MCPGateway | None,
@@ -236,6 +237,9 @@ def coding_harness(
     on_selfdev_reload: ReloadCallback | None = None,
 ) -> Harness:
     """Full-featured engineering harness: Fs + Shell + Git + Hosts + Context + Policy + Skills + MCP + Subagents + Guardrails."""
+    # The trace tool and child harnesses must read from the same store the engine writes to.
+    if store is None:
+        store = InMemoryStore()
     paths = resolve_app_paths()
     exec_target = target or LocalTarget(workspace, extra_read_roots=(paths.artifacts_dir,))
     system_prompt = _build_coding_system_prompt(
@@ -269,6 +273,7 @@ def coding_harness(
     builder = (
         HarnessBuilder(target=exec_target)
         .with_provider(provider)
+        .with_store(store)
         .with_system_prompt(system_prompt)
         .with_pack(FsPack(exec_target, read_only=read_only))
         .with_pack(GitIsoPack(exec_target))
@@ -297,6 +302,7 @@ def coding_harness(
         SelfDevPack(
             exec_target,
             read_only=read_only,
+            store=store,
             manager=selfdev_manager,
             self_dev_enabled=self_dev_enabled,
             on_reload=on_selfdev_reload,
@@ -338,8 +344,6 @@ def coding_harness(
                 on_child_started=on_child_started,
             )
         )
-    if store is not None:
-        builder.with_store(store)
     if budget is not None:
         builder.with_budget(budget)
     return builder.build()

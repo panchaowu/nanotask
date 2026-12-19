@@ -155,7 +155,9 @@ class UIProjection:
         if thread is None:
             return
         for rid in thread.run_ids:
-            self._state.runs.pop(rid, None)
+            run = self._state.runs.get(rid)
+            if run is not None and run.thread_id == thread_id:
+                self._state.runs.pop(rid, None)
         if self._state.active_thread_id == thread_id:
             remaining = list(self._state.threads.keys())
             self._state.active_thread_id = remaining[-1] if remaining else ""
@@ -260,6 +262,7 @@ def _apply_run_started(
     run.status = "running"
     run.pending_approval = None
     run.human_request_reason = ""
+    _apply_pinned_facts(run, p.get("pinned_facts"))
     if p.get("system_prompt"):
         run.system_prompt = str(p["system_prompt"])
     if isinstance(p.get("tools"), list):
@@ -305,6 +308,12 @@ def _apply_control_events(run: RunView, event: RunEvent, p: dict[str, Any]) -> N
     if kind == EventKind.ARTIFACT_CREATED:
         art_kind = str(p.get("kind", "text"))
         art_data = dict(p.get("data", {})) if isinstance(p.get("data"), dict) else {}
+        if art_kind == "context.pinned":
+            _apply_pinned_facts(run, [art_data.get("fact")])
+            return
+        if art_kind == "context.compacted":
+            run.context.compactions += 1
+            return
         if art_kind == "todos" and isinstance(art_data.get("items"), list):
             parsed_todos: list[TodoItemView] = []
             for item in art_data["items"]:
@@ -400,12 +409,25 @@ def _maybe_update_thread_title(
 def _apply_context_built(run: RunView, p: dict[str, Any]) -> None:
     ctx = run.context
     ctx.estimated_tokens = int(p.get("estimated_tokens", ctx.estimated_tokens))
+    ctx.context_window_tokens = int(p.get("context_window_tokens", ctx.context_window_tokens))
     ctx.last_real_input_tokens = int(p.get("last_real_input_tokens", ctx.last_real_input_tokens))
     ctx.last_cached_tokens = int(p.get("last_cached_tokens", ctx.last_cached_tokens))
     ctx.occupancy_pct = float(p.get("occupancy_pct", ctx.occupancy_pct))
     ctx.decayed_images = int(p.get("decayed_images", ctx.decayed_images))
+    if p.get("l2_cleared", 0) or p.get("l3_folded", False):
+        ctx.compactions += 1
+    _apply_pinned_facts(run, p.get("pinned_facts"))
     if ctx.last_real_input_tokens > 0:
         ctx.cache_hit_pct = round((ctx.last_cached_tokens / ctx.last_real_input_tokens) * 100.0, 1)
+
+
+def _apply_pinned_facts(run: RunView, facts: Any) -> None:
+    if isinstance(facts, list):
+        for raw_fact in facts:
+            if isinstance(raw_fact, str):
+                fact = raw_fact.strip()
+                if fact and fact not in run.context.pinned_facts:
+                    run.context.pinned_facts.append(fact)
 
 
 def _apply_model_completed(
@@ -433,6 +455,7 @@ def _apply_model_completed(
     if isinstance(usage, dict):
         inp = int(usage.get("input", 0))
         cached = int(usage.get("cached", 0))
+        run.context.total_tokens += inp + int(usage.get("output", 0))
         if inp > 0:
             run.context.last_real_input_tokens = inp
             run.context.last_cached_tokens = cached

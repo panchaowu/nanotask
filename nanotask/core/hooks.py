@@ -179,11 +179,17 @@ class HookPipeline:
         call: ToolCall,
         *,
         emit: DecisionEmitter | None = None,
+        approval: tuple[str, ToolCall] | None = None,
     ) -> tuple[HookDecision, ToolCall]:
         current = call
+        approved_call: ToolCall | None = None
         for hook in self._hooks:
             decision = await hook.before_tool(state, current)
             if decision.action == HookAction.ALLOW:
+                continue
+            if decision.action == HookAction.PAUSE_FOR_APPROVAL and approval == (hook.name, current):
+                approved_call = current
+                approval = None
                 continue
             stamped = HookDecision(decision.action, decision.reason, decision.payload, hook.name)
             await self._record("before_tool", stamped, emit, extra={"tool": current.name})
@@ -197,6 +203,8 @@ class HookPipeline:
                 HookAction.STOP,
             }:
                 return stamped, current
+        if approved_call is not None and current != approved_call:
+            return HookDecision.deny("tool call changed after approval"), current
         return HookDecision.allow(), current
 
     async def run_after_tool(

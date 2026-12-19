@@ -173,6 +173,8 @@ export interface ApprovalView {
 export interface ContextMeterView {
   estimated_tokens: number;
   context_window_tokens: number;
+  total_tokens: number;
+  compactions: number;
   last_real_input_tokens: number;
   last_cached_tokens: number;
   occupancy_pct: number;
@@ -249,6 +251,7 @@ export type ClientCommandType =
   | "cmd.run.cancel"
   | "cmd.run.steer"
   | "cmd.run.fork"
+  | "cmd.run.resume"
   | "cmd.approval.decide"
   | "cmd.human.respond"
   | "cmd.host.switch"

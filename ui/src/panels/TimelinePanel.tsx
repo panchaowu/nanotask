@@ -41,6 +41,7 @@ interface Props {
   readOnlyMode: boolean;
   onToggleReadOnly: () => void;
   onStartRun: (prompt: string, attachments: ComposerAttachment[]) => void;
+  onResume?: (runId: string) => void;
   onSteer: (text: string) => void;
   onCancel: () => void;
   onFork?: () => void;
@@ -78,6 +79,7 @@ export function TimelinePanel({
   readOnlyMode,
   onToggleReadOnly,
   onStartRun,
+  onResume,
   onSteer,
   onCancel,
   onFork,
@@ -588,6 +590,7 @@ export function TimelinePanel({
           )}
 
           {runs.map((run) => {
+            const canResume = ["interrupted", "failed", "cancelled"].includes(run.status);
             const liveCalls = run.status === "running" ? run.tool_calls.filter((tc) => tc.status === "running") : [];
             const liveDisplays = liveCalls.map((tc) => ({ tc, display: describeTool(tc.name, tc.arguments) }));
             const currentActivity = liveDisplays[0]?.display.activity;
@@ -805,12 +808,21 @@ export function TimelinePanel({
                 </div>
               )}
 
-              {run.error && (
+              {(run.error || canResume) && (
                 <div className="flex items-start justify-between gap-3 rounded-xl border border-bad/45 bg-bad/10 px-4 py-3 text-sm text-bad">
                   <div className="min-w-0 flex-1 break-words">
-                    <div className="font-semibold">Run failed</div>
+                    <div className="font-semibold">Run {canResume ? run.status : "failed"}</div>
                     <div className="mt-0.5 font-mono text-xs">{run.error}</div>
                   </div>
+                  {canResume && onResume && !isRunning && (
+                    <button
+                      type="button"
+                      onClick={() => onResume(run.run_id)}
+                      className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:bg-surface-hover"
+                    >
+                      Resume Checkpoint
+                    </button>
+                  )}
                   {run.user_prompt && !isRunning && (
                     <button
                       type="button"

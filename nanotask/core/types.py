@@ -289,6 +289,7 @@ class ApprovalRequest:
     reason: str
     risk: str = "medium"
     created_at: str = field(default_factory=utc_now_iso)
+    hook_name: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -326,6 +327,7 @@ class RunState:
     pack_data: dict[str, Any] = field(default_factory=dict)
     final_text: str = ""
     error: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
 
     @property
     def is_terminal(self) -> bool:

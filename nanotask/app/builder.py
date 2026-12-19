@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import inspect
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any
 
 from nanotask.app.handle import RunHandle
 from nanotask.app.profile import BootstrapCallback, BootstrapResult, HarnessProfile
+from nanotask.app.recovery import load_recovery_state
 from nanotask.core import (
     CancellationToken,
     ContentPart,
@@ -25,6 +27,7 @@ from nanotask.core import (
     RunEngine,
     RunResult,
     RunState,
+    RunStatus,
     Store,
     Tool,
     ToolRegistry,
@@ -80,6 +83,8 @@ class Harness:
         self._closers = list(closers)
         self.profile_name = profile_name
         self.target = target
+        self._handles: dict[str, RunHandle] = {}
+        self._loading_runs: set[str] = set()
 
     def start(
         self,
@@ -87,6 +92,9 @@ class Harness:
         *,
         parts: tuple[ContentPart, ...] = (),
         user_metadata: Mapping[str, Any] | None = None,
+        mission: Mapping[str, Any] | None = None,
+        pinned_facts: Sequence[str] = (),
+        metadata: Mapping[str, Any] | None = None,
         prior_messages: Sequence[Message] = (),
         thread_id: str | None = None,
         run_id: str | None = None,
@@ -111,27 +119,85 @@ class Harness:
             system_prompt=self.system_prompt,
             messages=initial_msgs,
             deps=merged_deps,
+            pinned_facts=list(dict.fromkeys(pinned_facts)),
+            pack_data={"mission": copy.deepcopy(dict(mission))} if mission is not None else {},
+            metadata=copy.deepcopy(dict(metadata or {})),
         )
+        if state.run_id in self._handles or state.run_id in self._loading_runs:
+            raise ValueError(f"run {state.run_id!r} already exists in this harness")
+        return self._launch(state, cancel, bootstrap=True, check_existing=run_id is not None)
+
+    async def resume(
+        self,
+        run_id: str,
+        *,
+        prompt: str = "",
+        deps: Mapping[str, Any] | None = None,
+        cancel: CancellationToken | None = None,
+    ) -> RunHandle:
+        """Restore a safe boundary; the caller must own this run across harnesses/processes.
+
+        Bootstrap does not rerun. Human and approval pauses must be resolved explicitly.
+        """
+        prior = self._handles.get(run_id)
+        if run_id in self._loading_runs or (prior is not None and (
+            not prior.done or prior.status in {RunStatus.WAITING_APPROVAL, RunStatus.NEED_HUMAN}
+        )):
+            raise RuntimeError(f"run {run_id!r} is already managed by this harness")
+        self._loading_runs.add(run_id)
+        try:
+            state = await load_recovery_state(self.store, run_id)
+            state.deps = {**self.deps, **dict(deps or {})}
+            state.enqueue_steer(prompt)
+            return self._launch(state, cancel)
+        finally:
+            self._loading_runs.remove(run_id)
+
+    resume_from_checkpoint = resume
+
+    def _launch(
+        self,
+        state: RunState,
+        cancel: CancellationToken | None,
+        *,
+        bootstrap: bool = False,
+        check_existing: bool = False,
+    ) -> RunHandle:
         token = cancel or CancellationToken()
 
         async def _drive() -> RunResult:
-            await self._run_bootstrap(state)
+            if check_existing and await self.store.list_events(state.run_id):
+                raise ValueError(f"run {state.run_id!r} already exists; use resume instead")
+            if bootstrap:
+                await self._run_bootstrap(state)
             return await self.engine.run(state, cancel=token)
 
-        task = asyncio.create_task(_drive())
-        return RunHandle(
+        task: asyncio.Future[RunResult]
+        if state.status in {RunStatus.WAITING_APPROVAL, RunStatus.NEED_HUMAN}:
+            task = asyncio.get_running_loop().create_future()
+            task.set_result(self.engine.result_for_state(state))
+        else:
+            if not bootstrap:
+                state.resume_generation += 1
+            task = asyncio.create_task(_drive())
+        handle = RunHandle(
             engine=self.engine,
             state=state,
             cancel_token=token,
             event_bus=self.event_bus,
             task=task,
         )
+        self._handles[state.run_id] = handle
+        return handle
 
     async def run(
         self,
         prompt: str,
         *,
         parts: tuple[ContentPart, ...] = (),
+        mission: Mapping[str, Any] | None = None,
+        pinned_facts: Sequence[str] = (),
+        metadata: Mapping[str, Any] | None = None,
         thread_id: str | None = None,
         run_id: str | None = None,
         deps: Mapping[str, Any] | None = None,
@@ -140,6 +206,9 @@ class Harness:
         handle = self.start(
             prompt,
             parts=parts,
+            mission=mission,
+            pinned_facts=pinned_facts,
+            metadata=metadata,
             thread_id=thread_id,
             run_id=run_id,
             deps=deps,

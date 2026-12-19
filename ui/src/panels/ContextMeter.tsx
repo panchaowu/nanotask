@@ -54,6 +54,15 @@ export function ContextMeter({ context, systemPrompt = "", tools = [], onPinFact
         </div>
       </div>
 
+      <div className="flex flex-wrap gap-2 text-xs">
+        <span className="rounded-md border border-line bg-codebg px-2 py-1 text-ink-secondary">
+          Total Tokens: {(context.total_tokens ?? 0).toLocaleString()}
+        </span>
+        <span className="rounded-md border border-line bg-codebg px-2 py-1 text-ink-secondary">
+          L2/L3 Compactions: {context.compactions ?? 0}
+        </span>
+      </div>
+
       {context.decayed_images > 0 && (
         <div className="flex items-center gap-2 rounded-lg border border-line bg-codebg px-3 py-2 text-xs text-ink-secondary">
           <ImageOff className="h-4 w-4 text-warn" />

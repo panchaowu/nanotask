@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import Any
 
 from nanotask.app.builder import Harness
@@ -53,6 +53,7 @@ class RunSupervisor:
         self.guard = WorkspaceGuard()
         self._handles: dict[str, RunHandle] = {}
         self._run_workspace: dict[str, str] = {}
+        self._recovering: set[str] = set()
 
     def active_run_ids(self) -> tuple[str, ...]:
         return tuple(rid for rid, h in self._handles.items() if not h.done)
@@ -69,36 +70,82 @@ class RunSupervisor:
         read_only: bool = False,
         parts: tuple[ContentPart, ...] = (),
         user_metadata: Mapping[str, Any] | None = None,
+        mission: Mapping[str, Any] | None = None,
+        pinned_facts: Sequence[str] = (),
+        metadata: Mapping[str, Any] | None = None,
         prior_messages: tuple[Message, ...] | list[Message] = (),
         thread_id: str | None = None,
         deps: Mapping[str, Any] | None = None,
         cancel: CancellationToken | None = None,
     ) -> RunHandle:
-        if len(self.active_run_ids()) >= self.max_concurrent_runs:
-            raise RuntimeError(f"max concurrent runs reached ({self.max_concurrent_runs})")
-
+        self._check_capacity()
+        if not read_only and self.guard.active_writer(workspace_id) is not None:
+            raise WorkspaceBusyError(f"Workspace '{workspace_id}' already has an active writer run")
         handle = harness.start(
             prompt,
             parts=parts,
             user_metadata=user_metadata,
+            mission=mission,
+            pinned_facts=pinned_facts,
+            metadata=metadata,
             prior_messages=prior_messages,
             thread_id=thread_id,
             deps=deps,
             cancel=cancel,
         )
-        try:
-            self.guard.acquire(workspace_id, handle.run_id, read_only=read_only)
-        except Exception:
-            handle.cancel("workspace busy")
-            raise
+        self.guard.acquire(workspace_id, handle.run_id, read_only=read_only)
+        return self._track(handle, workspace_id, read_only)
 
+    async def resume(
+        self,
+        harness: Harness,
+        run_id: str,
+        *,
+        workspace_id: str = "default",
+        read_only: bool = False,
+        prompt: str = "",
+        deps: Mapping[str, Any] | None = None,
+        cancel: CancellationToken | None = None,
+    ) -> RunHandle:
+        """Reserve a workspace and concurrency slot before reading a durable checkpoint."""
+        self._check_capacity()
+        old = self._handles.get(run_id)
+        if run_id in self._recovering or (old is not None and (not old.done or not old.status.is_terminal)):
+            raise RuntimeError(f"run {run_id!r} is already managed by this supervisor")
+        self.guard.acquire(workspace_id, run_id, read_only=read_only)
+        self._recovering.add(run_id)
+        try:
+            handle = await harness.resume(run_id, prompt=prompt, deps=deps, cancel=cancel)
+        except BaseException:
+            self.guard.release(workspace_id, run_id)
+            raise
+        finally:
+            self._recovering.remove(run_id)
+        return self._track(handle, workspace_id, read_only)
+
+    resume_from_checkpoint = resume
+
+    def _check_capacity(self) -> None:
+        if len(self.active_run_ids()) + len(self._recovering) >= self.max_concurrent_runs:
+            raise RuntimeError(f"max concurrent runs reached ({self.max_concurrent_runs})")
+
+    def _track(self, handle: RunHandle, workspace_id: str, read_only: bool) -> RunHandle:
         self._handles[handle.run_id] = handle
         self._run_workspace[handle.run_id] = workspace_id
         run_id = handle.run_id
 
         def _release(_: object) -> None:
-            self.guard.release(workspace_id, run_id)
+            # A callback queued by the previous segment must not unlock its replacement.
+            if self._handles.get(run_id) is handle and handle.done:
+                self.guard.release(workspace_id, run_id)
 
+        def _acquire() -> None:
+            self._check_capacity()
+            self.guard.acquire(workspace_id, run_id, read_only=read_only)
+
+        if handle.done:
+            self.guard.release(workspace_id, run_id)
+        handle.bind_restart(_acquire, lambda: handle.add_done_callback(_release))
         handle.add_done_callback(_release)
         return handle
 

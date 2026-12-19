@@ -143,6 +143,8 @@ function makeEmptyRun(runId: string): RunView {
     human_request_reason: "",
     context: {
       estimated_tokens: 0,
+      total_tokens: 0,
+      compactions: 0,
       context_window_tokens: 128000,
       last_real_input_tokens: 0,
       last_cached_tokens: 0,
@@ -218,6 +220,8 @@ function reduceFixtureEvent(snap: UIStateSnapshot, row: Record<string, unknown>)
     run.streaming_text = "";
   } else if (kind === "context.built") {
     run.context.estimated_tokens = Number(payload.estimated_tokens ?? run.context.estimated_tokens);
+    run.context.total_tokens = Number(payload.total_tokens ?? run.context.total_tokens);
+    run.context.compactions = Number(payload.compactions ?? run.context.compactions);
     run.context.last_real_input_tokens = Number(payload.last_real_input_tokens ?? run.context.last_real_input_tokens);
     run.context.last_cached_tokens = Number(payload.last_cached_tokens ?? run.context.last_cached_tokens);
     run.context.occupancy_pct = Number(payload.occupancy_pct ?? run.context.occupancy_pct);
