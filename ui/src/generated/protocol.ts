@@ -82,6 +82,30 @@ export interface TodoItemView {
   status: "pending" | "in_progress" | "completed" | "cancelled";
 }
 
+export interface MissionPhaseView {
+  id: string;
+  title: string;
+  status: "planned" | "in_progress" | "completed" | "skipped";
+  objective: string;
+  outcome: string;
+}
+
+export interface MissionDiscoveryView {
+  id: string;
+  fact: string;
+  evidence: string;
+  status: "verified" | "hypothesis";
+}
+
+export interface MissionView {
+  goal: string;
+  phases: MissionPhaseView[];
+  discoveries: MissionDiscoveryView[];
+  dead_ends: string[];
+  open_questions: string[];
+  replan_log: string[];
+}
+
 export interface ArtifactView {
   id: string;
   kind: string;
@@ -193,6 +217,7 @@ export interface RunView {
   tool_calls: ToolCallView[];
   artifacts: ArtifactView[];
   todos: TodoItemView[];
+  mission: MissionView | null;
 }
 
 export interface UIStateSnapshot {

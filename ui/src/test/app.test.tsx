@@ -352,6 +352,38 @@ describe("NanoTask V2 Full WebUI (Offline Fixture Replay + Tabs + Settings + Aut
 
     fireEvent.click(screen.getByRole("button", { name: /^Policy$/i }));
     expect(screen.getByText(/Shell Execution Policy/i)).toBeInTheDocument();
+    // Live Mission Board & Phase Focus compact toggle
+    act(() => {
+      const cur = useAppStore.getState().snapshot.runs.run_demo;
+      useAppStore.getState().applyServerMessage({
+        type: "state.patch",
+        seq: 120,
+        payload: {
+          run_id: "run_demo",
+          run: {
+            ...cur,
+            mission: {
+              goal: "Audit protocol framing",
+              phases: [
+                { id: "p1", title: "Locate entry", status: "completed", objective: "", outcome: "Found sub_104A20" },
+                { id: "p2", title: "Verify table", status: "in_progress", objective: "Dump 256B S-Box", outcome: "" },
+              ],
+              discoveries: [{ id: "d1", fact: "Magic 0x00020100", evidence: "cap:0x00", status: "verified" }],
+              dead_ends: ["Not PKCS7"],
+              open_questions: [],
+              replan_log: ["Added dynamic check"],
+            },
+          },
+        },
+      });
+    });
+    expect(screen.getByTestId("mission-board")).toBeInTheDocument();
+    expect(screen.getByText(/Phase 2\/2 · Verify table/i)).toBeInTheDocument();
+    expect(screen.getByText(/Magic 0x00020100/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /View: Detailed/i }));
+    expect(screen.getByRole("button", { name: /View: Phase Focus/i })).toBeInTheDocument();
+    expect(screen.getByText(/1 tool step/i)).toBeInTheDocument();
   });
 
   it("executes semantic Debug Bridge actions deterministically", () => {

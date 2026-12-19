@@ -41,7 +41,7 @@ class ContextConfig(StrictConfig):
 
 
 class BudgetConfig(StrictConfig):
-    max_turns: int = Field(default=40, ge=0)
+    max_turns: int = Field(default=0, ge=0)
     max_seconds: float = Field(default=0.0, ge=0)
     max_total_tokens: int = Field(default=0, ge=0)
 

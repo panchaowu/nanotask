@@ -27,6 +27,7 @@ import { useAppStore, type ComposerAttachment } from "../store/useAppStore";
 import { ComposerChips } from "./ComposerChips";
 import { NT_DRAG_MIME, type TreeEntry } from "./FileTreePanel";
 import { MarkdownView } from "./MarkdownView";
+import { MissionBoard } from "./MissionBoard";
 import { LiveToolCard, ToolCallCard } from "./ToolCallCard";
 import { describeTool } from "./toolDisplay";
 
@@ -91,6 +92,8 @@ export function TimelinePanel({
   const clearAttachments = useAppStore((s) => s.clearComposerAttachments);
 
   const [showSystemPrompt, setShowSystemPrompt] = useState(false);
+  const [compactTools, setCompactTools] = useState(false);
+  const [expandedToolGroups, setExpandedToolGroups] = useState<Record<string, boolean>>({});
   const [showJumpButton, setShowJumpButton] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -469,12 +472,12 @@ export function TimelinePanel({
         >
           {latestSystemPrompt && (
             <div className="overflow-hidden rounded-xl border border-line bg-surface/60 text-sm">
-              <button
-                type="button"
-                onClick={() => setShowSystemPrompt((v) => !v)}
-                className="flex w-full items-center justify-between px-4 py-2.5 text-left text-xs text-ink-secondary transition hover:bg-surface-hover hover:text-ink"
-              >
-                <span className="flex items-center gap-2">
+              <div className="flex w-full items-center justify-between px-4 py-2 text-left text-xs text-ink-secondary">
+                <button
+                  type="button"
+                  onClick={() => setShowSystemPrompt((v) => !v)}
+                  className="flex items-center gap-2 transition hover:text-ink"
+                >
                   {showSystemPrompt ? (
                     <ChevronDown className="h-4 w-4" />
                   ) : (
@@ -482,11 +485,20 @@ export function TimelinePanel({
                   )}
                   <ShieldCheck className="h-4 w-4 text-accent" />
                   System Prompt & Active Tools ({latestTools.length})
-                </span>
-                <span className="hidden font-mono text-[11px] text-ink-muted sm:inline">
-                  Block 0 · Cache Prefix
-                </span>
-              </button>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCompactTools((v) => !v)}
+                  title="Switch between full tool cards and compact phase-focused view"
+                  className={`rounded-md border px-2 py-0.5 font-mono text-[11px] transition ${
+                    compactTools
+                      ? "border-accent bg-accent-soft text-accent"
+                      : "border-line bg-canvas text-ink-muted hover:text-ink"
+                  }`}
+                >
+                  {compactTools ? "View: Phase Focus" : "View: Detailed"}
+                </button>
+              </div>
               {showSystemPrompt && (
                 <div className="space-y-3 border-t border-line px-4 py-3">
                   <pre className="nt-code whitespace-pre-wrap break-words rounded-lg border border-line bg-codebg p-3 text-ink-secondary">
@@ -508,6 +520,11 @@ export function TimelinePanel({
               )}
             </div>
           )}
+
+          {(() => {
+            const latestMission = [...runs].reverse().find((r) => r.mission)?.mission ?? null;
+            return latestMission ? <MissionBoard mission={latestMission} /> : null;
+          })()}
 
           {activeRun && activeRun.todos && activeRun.todos.length > 0 && (
             <div className="rounded-xl border border-line bg-surface/80 px-4 py-3 text-xs">
@@ -576,26 +593,96 @@ export function TimelinePanel({
             const currentActivity = liveDisplays[0]?.display.activity;
             const executionLabel = currentActivity && `Executing · ${currentActivity}…${liveDisplays.length > 1 ? ` (+${liveDisplays.length - 1} more)` : ""}`;
             return <div key={run.run_id} className="space-y-4">
-              {run.timeline.map((entry) => {
-                if (entry.role === "tool") {
-                  return (
-                    <ToolCallCard
-                      key={`${run.run_id}-${entry.seq}`}
-                      toolName={entry.tool_name}
-                      argumentsObj={entry.arguments}
-                      output={entry.output}
-                      preview={entry.text}
-                      durationMs={entry.duration_ms}
-                      isError={entry.is_error}
-                      turn={entry.turn}
-                      seq={entry.seq}
-                      onOpenFile={onOpenFile && ((path, host) => onOpenFile(path, host || run.host_id))}
-                    />
-                  );
+              {(() => {
+                const blocks: Array<
+                  | { kind: "single"; entry: (typeof run.timeline)[number] }
+                  | { kind: "tool_group"; key: string; entries: typeof run.timeline }
+                > = [];
+                for (const entry of run.timeline) {
+                  if (compactTools && entry.role === "tool" && !entry.is_error) {
+                    const last = blocks[blocks.length - 1];
+                    if (last && last.kind === "tool_group") {
+                      last.entries.push(entry);
+                    } else {
+                      blocks.push({
+                        kind: "tool_group",
+                        key: `${run.run_id}-grp-${entry.seq}`,
+                        entries: [entry],
+                      });
+                    }
+                  } else {
+                    blocks.push({ kind: "single", entry });
+                  }
                 }
+                return blocks.map((blk) => {
+                  if (blk.kind === "tool_group") {
+                    const isOpen = Boolean(expandedToolGroups[blk.key]);
+                    const names = Array.from(new Set(blk.entries.map((e) => e.tool_name))).slice(0, 4).join(", ");
+                    return (
+                      <div key={blk.key} className="space-y-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedToolGroups((prev) => ({ ...prev, [blk.key]: !prev[blk.key] }))
+                          }
+                          className="flex w-full items-center justify-between rounded-xl border border-line bg-surface/60 px-3.5 py-2 text-xs text-ink-secondary transition hover:bg-surface-hover hover:text-ink"
+                        >
+                          <span className="flex items-center gap-2 truncate">
+                            {isOpen ? (
+                              <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+                            ) : (
+                              <ChevronRight className="h-3.5 w-3.5 shrink-0" />
+                            )}
+                            <span className="font-medium text-ink">
+                              {blk.entries.length} tool {blk.entries.length === 1 ? "step" : "steps"}
+                            </span>
+                            <span className="truncate font-mono text-[11px] text-ink-muted">
+                              ({names})
+                            </span>
+                          </span>
+                          <span className="font-mono text-[11px] text-ink-muted">
+                            {isOpen ? "Hide" : "Expand"}
+                          </span>
+                        </button>
+                        {isOpen &&
+                          blk.entries.map((entry) => (
+                            <ToolCallCard
+                              key={`${run.run_id}-${entry.seq}`}
+                              toolName={entry.tool_name}
+                              argumentsObj={entry.arguments}
+                              output={entry.output}
+                              preview={entry.text}
+                              durationMs={entry.duration_ms}
+                              isError={entry.is_error}
+                              turn={entry.turn}
+                              seq={entry.seq}
+                              onOpenFile={onOpenFile && ((path, host) => onOpenFile(path, host || run.host_id))}
+                            />
+                          ))}
+                      </div>
+                    );
+                  }
 
-                const isUser = entry.role === "user";
-                return (
+                  const entry = blk.entry;
+                  if (entry.role === "tool") {
+                    return (
+                      <ToolCallCard
+                        key={`${run.run_id}-${entry.seq}`}
+                        toolName={entry.tool_name}
+                        argumentsObj={entry.arguments}
+                        output={entry.output}
+                        preview={entry.text}
+                        durationMs={entry.duration_ms}
+                        isError={entry.is_error}
+                        turn={entry.turn}
+                        seq={entry.seq}
+                        onOpenFile={onOpenFile && ((path, host) => onOpenFile(path, host || run.host_id))}
+                      />
+                    );
+                  }
+
+                  const isUser = entry.role === "user";
+                  return (
                   <div
                     key={`${run.run_id}-${entry.seq}`}
                     className={`rounded-2xl border px-5 py-4 ${
@@ -672,7 +759,8 @@ export function TimelinePanel({
                     )}
                   </div>
                 );
-              })}
+              });
+              })()}
 
               {liveDisplays.map(({ tc, display }) => (
                 <LiveToolCard key={tc.call_id} display={display} startedAt={tc.started_at} />

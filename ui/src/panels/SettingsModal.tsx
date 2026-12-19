@@ -671,14 +671,20 @@ export function SettingsModal({
                 </select>
               </div>
               <div className="space-y-1.5">
-                <label className="font-medium text-ink-secondary">Max Turns per Run</label>
+                <label className="font-medium text-ink-secondary">
+                  Max Turns per Run (0 = unlimited)
+                </label>
                 <input
                   type="number"
-                  min={1}
+                  min={0}
                   value={policyDraft.max_turns}
-                  onChange={(e) =>
-                    setPolicyDraft({ ...policyDraft, max_turns: Number(e.target.value) || 40 })
-                  }
+                  onChange={(e) => {
+                    const n = Number(e.target.value);
+                    setPolicyDraft({
+                      ...policyDraft,
+                      max_turns: Number.isNaN(n) ? 0 : Math.max(0, n),
+                    });
+                  }}
                   className="w-full rounded-lg border border-line-strong bg-canvas px-3 py-2 font-mono text-sm text-ink focus:border-accent focus:outline-none"
                 />
               </div>

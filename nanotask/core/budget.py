@@ -19,7 +19,7 @@ class BudgetExceededError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class RunBudget:
-    max_turns: int = 40
+    max_turns: int = 0
     max_seconds: float = 0.0
     max_total_tokens: int = 0
     context_window_tokens: int = 128_000

@@ -83,7 +83,7 @@ const DEFAULT_SETTINGS: SettingsView = {
     ask_tools: [],
     deny_tools: [],
     redact_secrets: true,
-    max_turns: 40,
+    max_turns: 0,
     max_seconds: 0,
     context_window_tokens: 128000,
     media_retention_turns: 3,
@@ -155,6 +155,7 @@ function makeEmptyRun(runId: string): RunView {
     tool_calls: [],
     artifacts: [],
     todos: [],
+    mission: null,
   };
 }
 

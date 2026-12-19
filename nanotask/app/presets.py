@@ -77,8 +77,12 @@ def _build_coding_system_prompt(
         else ""
     )
     sys_parts = [
-        f"You are a software engineering agent. Your default workspace is '{exec_target.name}' "
-        f"at '{exec_target.workspace}'. Read before editing, prefer surgical patches, and verify changes.{mode_note}"
+        f"You are a software engineering and research agent. Your default workspace is '{exec_target.name}' "
+        f"at '{exec_target.workspace}'. Read before editing, prefer surgical patches, and verify changes.{mode_note}\n"
+        "For multi-step or open-ended exploration tasks, maintain the Living Mission Board via `mission_update`: "
+        "record dynamic phases (updating/re-planning whenever new discoveries change direction), log verified discoveries "
+        "with evidence and ruled-out dead ends, and set `fold_completed_phase=True` when completing a phase to keep "
+        "context crisp (archived logs remain searchable via `search_run_archive`)."
     ]
     if host_directory is not None:
         host_lines = []
@@ -273,6 +277,7 @@ def coding_harness(
                 artifacts_dir=paths.artifacts_dir,
                 context_window_tokens=context_window,
                 media_retention_turns=media_retention_turns,
+                compaction_provider=provider,
             )
         )
         .with_pack(

@@ -11,6 +11,7 @@ from nanotask.server.protocol import (
     ArtifactView,
     AttachmentView,
     HostView,
+    MissionView,
     RunView,
     SettingsView,
     ThreadView,
@@ -313,6 +314,12 @@ def _apply_control_events(run: RunView, event: RunEvent, p: dict[str, Any]) -> N
                     except Exception:
                         continue
             run.todos = parsed_todos
+            return
+        if art_kind == "mission":
+            try:
+                run.mission = MissionView.model_validate(art_data)
+            except Exception:
+                pass
             return
         run.artifacts.append(
             ArtifactView(

@@ -162,7 +162,7 @@ def apply_policy_update(policy: PolicySettingsView, payload: dict[str, Any]) -> 
     if "redact_secrets" in payload:
         policy.redact_secrets = bool(payload["redact_secrets"])
     if "max_turns" in payload:
-        policy.max_turns = max(1, int(payload["max_turns"]))
+        policy.max_turns = max(0, int(payload["max_turns"]))
     if "max_seconds" in payload:
         policy.max_seconds = max(0.0, float(payload["max_seconds"]))
     if "context_window_tokens" in payload:

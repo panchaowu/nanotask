@@ -29,17 +29,31 @@ class AntiThrashHook(BaseHook):
         *,
         max_repeat_actions: int = 4,
         max_consecutive_errors: int = 5,
+        stagnation_nudge_turns: int = 14,
     ) -> None:
         self.max_repeat_actions = max(2, max_repeat_actions)
         self.max_consecutive_errors = max(2, max_consecutive_errors)
+        self.stagnation_nudge_turns = max(0, stagnation_nudge_turns)
 
     async def before_model(self, state: RunState, ctx: PromptContext) -> HookDecision:
         tracker = state.pack_data.get("guardrails")
-        if not isinstance(tracker, dict):
-            return HookDecision.allow()
-        nudge = tracker.pop("pending_nudge", "")
-        if nudge:
-            ctx.ephemeral_tail.append(str(nudge))
+        if isinstance(tracker, dict):
+            nudge = tracker.pop("pending_nudge", "")
+            if nudge:
+                ctx.ephemeral_tail.append(str(nudge))
+        if self.stagnation_nudge_turns > 0 and state.turn >= self.stagnation_nudge_turns:
+            last_sync = int(state.pack_data.get("last_mission_turn", 0))
+            last_nudged = int(state.pack_data.get("last_stagnation_nudge_turn", 0))
+            if (
+                state.turn - last_sync >= self.stagnation_nudge_turns
+                and state.turn - last_nudged >= self.stagnation_nudge_turns
+            ):
+                state.pack_data["last_stagnation_nudge_turn"] = state.turn
+                ctx.ephemeral_tail.append(
+                    f"[Progress Check] {state.turn - last_sync} turns since last Mission Board update. "
+                    "Synthesize your verified discoveries & dead ends via `mission_update`, dynamically adjust "
+                    "upcoming phases if needed, and set `fold_completed_phase=True` if a phase is complete."
+                )
         return HookDecision.allow()
 
     async def after_tool(

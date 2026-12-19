@@ -1,22 +1,35 @@
-"""ContextPack: wires CacheFirstContextAssembler + L1 Offloading Hook + optional self-manage tools."""
+"""ContextPack: CacheFirstContextAssembler + L1 Offloading + Living Mission Ledger + Phase Folding + Archive Search."""
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from nanotask.core import (
+    Artifact,
     BaseHook,
     HookDecision,
     PackRegistrar,
+    Provider,
     RunState,
     ToolCall,
     ToolContext,
     ToolResult,
+    new_id,
     tool,
 )
-from nanotask.packs.context.compaction import build_structured_handoff
+from nanotask.packs.context.compaction import (
+    build_structured_handoff,
+    search_archived_messages,
+)
 from nanotask.packs.context.layout import CacheFirstContextAssembler
+from nanotask.packs.context.mission import (
+    MissionLedger,
+    apply_mission_update,
+    save_mission_ledger,
+)
 from nanotask.packs.context.offload import OutputOffloader
 
 
@@ -38,7 +51,7 @@ class _OffloadHook(BaseHook):
 
 class ContextPack:
     name = "context"
-    version = "2.0.0"
+    version = "2.1.0"
     dependencies: tuple[str, ...] = ()
 
     def __init__(
@@ -53,6 +66,7 @@ class ContextPack:
         tail_turns: int = 3,
         extra_slots: Sequence[str] = (),
         allow_self_manage: bool = True,
+        compaction_provider: Provider | None = None,
     ) -> None:
         self.artifacts_dir = Path(artifacts_dir) if artifacts_dir is not None else None
         self.offload_threshold_chars = offload_threshold_chars
@@ -66,6 +80,8 @@ class ContextPack:
             media_retention_turns=media_retention_turns,
             tail_turns=tail_turns,
             extra_slots=self.extra_slots,
+            artifacts_dir=self.artifacts_dir,
+            compaction_provider=compaction_provider,
         )
 
     def register(self, registrar: PackRegistrar) -> None:
@@ -83,6 +99,92 @@ class ContextPack:
 
         extra_slots = self.extra_slots
         tail_turns = self.tail_turns
+        artifacts_dir = self.artifacts_dir
+
+        @tool(
+            name="mission_update",
+            description=(
+                "Update the Living Mission Board (goal, dynamic phases, verified discoveries with evidence, "
+                "ruled-out dead ends, open questions, replan_reason). Set fold_completed_phase=True when "
+                "finishing a phase to cleanly archive & fold earlier exploratory turns while keeping full findings."
+            ),
+        )
+        async def mission_update(
+            goal: str | None = None,
+            phases: list[dict[str, Any]] | str | None = None,
+            add_discoveries: list[dict[str, Any]] | list[str] | str | None = None,
+            add_dead_ends: list[str] | str | None = None,
+            open_questions: list[str] | str | None = None,
+            replan_reason: str = "",
+            fold_completed_phase: bool = False,
+            fold_summary: str = "",
+            ctx: ToolContext | None = None,
+        ) -> ToolResult:
+            if ctx is None:
+                return ToolResult.error("missing ToolContext", name="mission_update")
+            ledger = MissionLedger.from_dict(ctx.state.pack_data.get("mission"))
+            apply_mission_update(
+                ledger,
+                goal=goal,
+                phases=phases,
+                add_discoveries=add_discoveries,
+                add_dead_ends=add_dead_ends,
+                open_questions=open_questions,
+                replan_reason=replan_reason,
+            )
+            data = ledger.to_dict()
+            ctx.state.pack_data["mission"] = data
+            ctx.state.pack_data["last_mission_turn"] = ctx.turn
+            save_mission_ledger(artifacts_dir, ctx.run_id, ledger)
+            ctx.emit_artifact(
+                Artifact(
+                    id=new_id("mission"),
+                    kind="mission",
+                    title="Mission Board",
+                    data=data,
+                )
+            )
+
+            folded_info = ""
+            if fold_completed_phase:
+                before = len(ctx.state.messages)
+                ctx.state.messages = build_structured_handoff(
+                    ctx.state.messages,
+                    pinned_facts=ctx.state.pinned_facts,
+                    extra_slots=extra_slots,
+                    custom_summary=fold_summary or replan_reason,
+                    tail_turns=1,
+                    mission=ledger,
+                    artifacts_dir=artifacts_dir,
+                    run_id=ctx.run_id,
+                    current_turn=ctx.turn,
+                )
+                folded_info = f" Folded phase context {before} -> {len(ctx.state.messages)} messages."
+
+            return ToolResult.ok(
+                json.dumps(
+                    {
+                        "ok": True,
+                        "phases": len(ledger.phases),
+                        "discoveries": len(ledger.discoveries),
+                        "dead_ends": len(ledger.dead_ends),
+                        "folded": bool(fold_completed_phase),
+                        "note": folded_info.strip(),
+                    },
+                    ensure_ascii=False,
+                ),
+                call_id=ctx.call_id,
+                name="mission_update",
+            )
+
+        @tool(
+            name="search_run_archive",
+            description="Search raw earlier-phase transcripts that were archived during phase folding or semantic compaction.",
+            read_only=True,
+        )
+        async def search_run_archive(query: str, ctx: ToolContext) -> str:
+            hits = search_archived_messages(artifacts_dir, ctx.run_id, query)
+            return json.dumps({"query": query, "hits": hits}, ensure_ascii=False, indent=2)
 
         @tool(name="pin_fact", description="Pin a verified critical fact so it is never lost across context handoffs.")
         async def pin_fact(fact: str, ctx: ToolContext) -> str:
@@ -97,14 +199,21 @@ class ContextPack:
         )
         async def context_checkpoint(summary: str, ctx: ToolContext) -> str:
             before = len(ctx.state.messages)
+            ledger = MissionLedger.from_dict(ctx.state.pack_data.get("mission"))
             ctx.state.messages = build_structured_handoff(
                 ctx.state.messages,
                 pinned_facts=ctx.state.pinned_facts,
                 extra_slots=extra_slots,
                 custom_summary=summary,
                 tail_turns=tail_turns,
+                mission=ledger,
+                artifacts_dir=artifacts_dir,
+                run_id=ctx.run_id,
+                current_turn=ctx.turn,
             )
             return f"Folded context from {before} to {len(ctx.state.messages)} messages."
 
+        registrar.add_tool(mission_update)
+        registrar.add_tool(search_run_archive)
         registrar.add_tool(pin_fact)
         registrar.add_tool(context_checkpoint)

@@ -65,7 +65,7 @@ class PolicySettingsView(ProtocolModel):
     ask_tools: list[str] = Field(default_factory=list)
     deny_tools: list[str] = Field(default_factory=list)
     redact_secrets: bool = True
-    max_turns: int = 40
+    max_turns: int = 0
     max_seconds: float = 0.0
     context_window_tokens: int = 128_000
     media_retention_turns: int = 3
@@ -86,6 +86,30 @@ class TodoItemView(ProtocolModel):
     id: str
     content: str
     status: Literal["pending", "in_progress", "completed", "cancelled"] = "pending"
+
+
+class MissionPhaseView(ProtocolModel):
+    id: str
+    title: str
+    status: Literal["planned", "in_progress", "completed", "skipped"] = "planned"
+    objective: str = ""
+    outcome: str = ""
+
+
+class MissionDiscoveryView(ProtocolModel):
+    id: str
+    fact: str
+    evidence: str = ""
+    status: Literal["verified", "hypothesis"] = "verified"
+
+
+class MissionView(ProtocolModel):
+    goal: str = ""
+    phases: list[MissionPhaseView] = Field(default_factory=list)
+    discoveries: list[MissionDiscoveryView] = Field(default_factory=list)
+    dead_ends: list[str] = Field(default_factory=list)
+    open_questions: list[str] = Field(default_factory=list)
+    replan_log: list[str] = Field(default_factory=list)
 
 
 class ArtifactView(ProtocolModel):
@@ -197,6 +221,7 @@ class RunView(ProtocolModel):
     tool_calls: list[ToolCallView] = Field(default_factory=list)
     artifacts: list[ArtifactView] = Field(default_factory=list)
     todos: list[TodoItemView] = Field(default_factory=list)
+    mission: MissionView | None = None
 
 
 class UIStateSnapshot(ProtocolModel):
@@ -350,6 +375,30 @@ export interface TodoItemView {
   status: "pending" | "in_progress" | "completed" | "cancelled";
 }
 
+export interface MissionPhaseView {
+  id: string;
+  title: string;
+  status: "planned" | "in_progress" | "completed" | "skipped";
+  objective: string;
+  outcome: string;
+}
+
+export interface MissionDiscoveryView {
+  id: string;
+  fact: string;
+  evidence: string;
+  status: "verified" | "hypothesis";
+}
+
+export interface MissionView {
+  goal: string;
+  phases: MissionPhaseView[];
+  discoveries: MissionDiscoveryView[];
+  dead_ends: string[];
+  open_questions: string[];
+  replan_log: string[];
+}
+
 export interface ArtifactView {
   id: string;
   kind: string;
@@ -461,6 +510,7 @@ export interface RunView {
   tool_calls: ToolCallView[];
   artifacts: ArtifactView[];
   todos: TodoItemView[];
+  mission: MissionView | null;
 }
 
 export interface UIStateSnapshot {

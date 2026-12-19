@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import Path
 
-from nanotask.core import ImagePart, Message, PromptContext, RunState, ToolSpec
+from nanotask.core import ImagePart, Message, PromptContext, Provider, RunState, ToolSpec
 from nanotask.packs.context.compaction import (
     build_structured_handoff,
     clear_old_tool_observations,
+    semantic_compact_with_provider,
+)
+from nanotask.packs.context.mission import (
+    MissionLedger,
+    render_mission_summary,
+    save_mission_ledger,
 )
 from nanotask.packs.context.offload import decay_old_images
 
@@ -35,6 +42,8 @@ class CacheFirstContextAssembler:
         media_retention_turns: int = 3,
         tail_turns: int = 3,
         extra_slots: Sequence[str] = (),
+        artifacts_dir: Path | None = None,
+        compaction_provider: Provider | None = None,
     ) -> None:
         self.context_window_tokens = context_window_tokens
         self.soft_clear_ratio = soft_clear_ratio
@@ -42,6 +51,8 @@ class CacheFirstContextAssembler:
         self.media_retention_turns = media_retention_turns
         self.tail_turns = tail_turns
         self.extra_slots = tuple(extra_slots)
+        self.artifacts_dir = artifacts_dir
+        self.compaction_provider = compaction_provider
 
     async def build(self, state: RunState, tool_specs: Sequence[ToolSpec]) -> PromptContext:
         # Step 1 (L1 media decay): strip pixels of old images FIRST so old screenshots
@@ -72,22 +83,47 @@ class CacheFirstContextAssembler:
                 estimated_tokens = self._estimate_occupancy_tokens(state, force_recount=True)
                 occupancy = estimated_tokens / max(1, self.context_window_tokens)
 
-        # Step 4 (L3): Structured anti-amnesia handoff at hard threshold
+        # Step 4 (L3): Active-model semantic compaction (with deterministic fallback) at hard threshold
+        mission = MissionLedger.from_dict(state.pack_data.get("mission"))
         if occupancy >= self.hard_handoff_ratio:
-            state.messages = build_structured_handoff(
-                state.messages,
-                pinned_facts=state.pinned_facts,
-                extra_slots=self.extra_slots,
-                tail_turns=self.tail_turns,
-            )
+            if self.compaction_provider is not None:
+                folded, _ = await semantic_compact_with_provider(
+                    self.compaction_provider,
+                    state.messages,
+                    mission=mission,
+                    pinned_facts=state.pinned_facts,
+                    extra_slots=self.extra_slots,
+                    tail_turns=self.tail_turns,
+                    artifacts_dir=self.artifacts_dir,
+                    run_id=state.run_id,
+                    current_turn=state.turn,
+                )
+                state.messages = folded
+                if not mission.is_empty():
+                    state.pack_data["mission"] = mission.to_dict()
+                    save_mission_ledger(self.artifacts_dir, state.run_id, mission)
+            else:
+                state.messages = build_structured_handoff(
+                    state.messages,
+                    pinned_facts=state.pinned_facts,
+                    extra_slots=self.extra_slots,
+                    tail_turns=self.tail_turns,
+                    mission=mission,
+                    artifacts_dir=self.artifacts_dir,
+                    run_id=state.run_id,
+                    current_turn=state.turn,
+                )
             l3_folded = True
             estimated_tokens = self._estimate_occupancy_tokens(state, force_recount=True)
             occupancy = estimated_tokens / max(1, self.context_window_tokens)
 
         rendered_messages = list(state.messages)
 
-        # Block 0 stays byte-stable; pinned facts go in ephemeral tail so Block 0 prefix cache never breaks!
+        # Block 0 stays byte-stable; Mission Ledger & pinned facts go in Block 2 ephemeral tail!
         ephemeral_tail: list[str] = []
+        mission_md = render_mission_summary(mission)
+        if mission_md:
+            ephemeral_tail.append(mission_md)
         if state.pinned_facts:
             ephemeral_tail.append(
                 "[Pinned Facts]\n" + "\n".join(f"- {fact}" for fact in state.pinned_facts)
