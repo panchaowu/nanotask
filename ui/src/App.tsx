@@ -30,6 +30,7 @@ import { FileViewerPanel } from "./panels/FileViewerPanel";
 import { HostSwitcher } from "./panels/HostSwitcher";
 import { RestoreModal } from "./panels/RestoreModal";
 import { SettingsModal } from "./panels/SettingsModal";
+import { WorkspacePickerModal } from "./panels/WorkspacePickerModal";
 import { SubagentPanel } from "./panels/SubagentPanel";
 import { TerminalPanel } from "./panels/TerminalPanel";
 import { TimelinePanel } from "./panels/TimelinePanel";
@@ -135,6 +136,7 @@ export function App() {
   const [paneWidths, setPaneWidths] = useState<PaneWidths>(readInitialWidths);
   const [draggingPane, setDraggingPane] = useState<"left" | "chat" | null>(null);
   const [mobileLeftDrawer, setMobileLeftDrawer] = useState(false);
+  const [workspacePicker, setWorkspacePicker] = useState<{ hostId: string; path: string } | null>(null);
   const [workspaceRefreshNonce, setWorkspaceRefreshNonce] = useState(0);
   const [restoreTarget, setRestoreTarget] = useState<{
     runId: string;
@@ -424,6 +426,11 @@ export function App() {
     clientRef.current?.send({ type, payload });
   };
 
+  const configureWorkspace = (hostId: string, workspace: string) => {
+    send("cmd.host.configure", { host_id: hostId, workspace });
+    // FileTreePanel reloads on the new workspace from the server snapshot.
+  };
+
   const openFileInViewer = (path: string) => {
     setSelectedFilePath(path);
     setActivePanel("files");
@@ -678,6 +685,7 @@ export function App() {
             token={token}
             selectedPath={selectedFilePath}
             refreshNonce={workspaceRefreshNonce}
+            onSwitchFolder={() => setWorkspacePicker({ hostId: snapshot.active_host_id, path: activeHostObj?.workspace ?? "" })}
             onSelectFile={openFileInViewer}
             onAttachEntry={(entry) =>
               addComposerAttachment({
@@ -693,16 +701,13 @@ export function App() {
           <HostSwitcher
             hosts={snapshot.hosts}
             activeHostId={snapshot.active_host_id}
-            token={token}
             onSelectHost={(hostId) => {
               send("cmd.host.switch", { host_id: hostId });
               setWorkspaceRefreshNonce((n) => n + 1);
             }}
             onTestHost={(hostId) => send("cmd.host.test", { host_id: hostId })}
-            onConfigureWorkspace={(hostId, workspace) => {
-              send("cmd.host.configure", { host_id: hostId, workspace });
-              setWorkspaceRefreshNonce((n) => n + 1);
-            }}
+            onConfigureWorkspace={configureWorkspace}
+            onBrowseWorkspace={(hostId, path) => setWorkspacePicker({ hostId, path })}
             onUpsertSSHHost={(payload) => {
               send("cmd.host.upsert", payload as unknown as Record<string, unknown>);
               setWorkspaceRefreshNonce((n) => n + 1);
@@ -1212,6 +1217,19 @@ export function App() {
           )}
         </div>
       </div>
+
+      {workspacePicker && (
+        <WorkspacePickerModal
+          hostId={workspacePicker.hostId}
+          initialPath={workspacePicker.path}
+          token={token}
+          onClose={() => setWorkspacePicker(null)}
+          onConfirm={(path) => {
+            configureWorkspace(workspacePicker.hostId, path);
+            setWorkspacePicker(null);
+          }}
+        />
+      )}
 
       <SettingsModal
         open={settingsOpen}

@@ -30,9 +30,9 @@ export interface UpsertSSHHostPayload {
 interface Props {
   hosts: HostView[];
   activeHostId: string;
-  token: string;
   onSelectHost: (hostId: string) => void;
   onTestHost: (hostId: string) => void;
+  onBrowseWorkspace: (hostId: string, path: string) => void;
   onConfigureWorkspace: (hostId: string, workspace: string) => void;
   onUpsertSSHHost: (payload: UpsertSSHHostPayload) => void;
   onDeleteHost: (hostId: string) => void;
@@ -41,9 +41,9 @@ interface Props {
 export function HostSwitcher({
   hosts,
   activeHostId,
-  token,
   onSelectHost,
   onTestHost,
+  onBrowseWorkspace,
   onConfigureWorkspace,
   onUpsertSSHHost,
   onDeleteHost,
@@ -62,10 +62,7 @@ export function HostSwitcher({
   const [editIdentity, setEditIdentity] = useState("");
   const [editPassword, setEditPassword] = useState("");
   const [clearPassword, setClearPassword] = useState(false);
-  const [pathDraft, setPathDraft] = useState("");
-  const [browsingDirs, setBrowsingDirs] = useState<string[]>([]);
-  const [browseParent, setBrowseParent] = useState("");
-  const [browseErr, setBrowseErr] = useState("");
+  const [pathEdit, setPathEdit] = useState({ base: "", draft: "" });
 
   const startEdit = (h: HostView) => {
     setAddingSSH(false);
@@ -75,9 +72,7 @@ export function HostSwitcher({
     setEditIdentity(h.identity_file || "");
     setEditPassword("");
     setClearPassword(false);
-    setPathDraft(h.workspace);
-    setBrowsingDirs([]);
-    setBrowseErr("");
+    setPathEdit({ base: h.workspace, draft: h.workspace });
   };
 
   const submitAddSSH = () => {
@@ -100,31 +95,6 @@ export function HostSwitcher({
     setNewPassword("");
     setNewIdentity("");
     setAddingSSH(false);
-  };
-
-  const browseDirs = async (hostId: string, dirPath: string) => {
-    setBrowseErr("");
-    try {
-      const resp = await fetch(
-        `/api/fs/dirs?host_id=${encodeURIComponent(hostId)}&path=${encodeURIComponent(dirPath)}`,
-        { headers: token ? { Authorization: `Bearer ${token}` } : {} }
-      );
-      const data = (await resp.json()) as {
-        current?: string;
-        parent?: string;
-        dirs?: string[];
-        error?: string;
-      };
-      if (!resp.ok) {
-        setBrowseErr(data.error || `HTTP ${resp.status}`);
-        return;
-      }
-      if (data.current) setPathDraft(data.current);
-      setBrowseParent(data.parent || "");
-      setBrowsingDirs(data.dirs || []);
-    } catch (err) {
-      setBrowseErr(String(err));
-    }
   };
 
   return (
@@ -218,6 +188,7 @@ export function HostSwitcher({
         const active = h.id === activeHostId;
         const isSSH = h.mode !== "local";
         const isEditing = editingHost === h.id;
+        const pathDraft = pathEdit.base === h.workspace ? pathEdit.draft : h.workspace;
         return (
           <div key={h.id} className="space-y-1">
             <div
@@ -350,14 +321,14 @@ export function HostSwitcher({
 
                 <input
                   value={pathDraft}
-                  onChange={(e) => setPathDraft(e.target.value)}
+                  onChange={(e) => setPathEdit({ base: h.workspace, draft: e.target.value })}
                   placeholder={isSSH ? "/home/user/project" : "C:\\path\\to\\project"}
                   className="w-full rounded-lg border border-line-strong bg-canvas px-2.5 py-1.5 font-mono text-xs text-ink focus:border-accent focus:outline-none"
                 />
                 <div className="flex items-center justify-between gap-1">
                   <button
                     type="button"
-                    onClick={() => void browseDirs(h.id, pathDraft)}
+                    onClick={() => onBrowseWorkspace(h.id, pathDraft)}
                     className="inline-flex items-center gap-1 rounded-md bg-surface-hover px-2.5 py-1 text-xs text-ink hover:opacity-90"
                   >
                     <FolderOpen className="h-3.5 w-3.5" /> Browse
@@ -396,30 +367,6 @@ export function HostSwitcher({
                     </button>
                   </div>
                 </div>
-                {browseErr && <div className="text-xs text-bad">{browseErr}</div>}
-                {browsingDirs.length > 0 && (
-                  <div className="max-h-36 space-y-0.5 overflow-y-auto rounded-lg border border-line bg-codebg p-1 font-mono text-xs">
-                    {browseParent && (
-                      <button
-                        type="button"
-                        onClick={() => void browseDirs(h.id, browseParent)}
-                        className="block w-full truncate rounded px-2 py-1 text-left text-accent hover:bg-surface-hover"
-                      >
-                        .. (parent)
-                      </button>
-                    )}
-                    {browsingDirs.map((d) => (
-                      <button
-                        key={d}
-                        type="button"
-                        onClick={() => void browseDirs(h.id, d)}
-                        className="block w-full truncate rounded px-2 py-1 text-left text-ink-secondary hover:bg-surface-hover hover:text-ink"
-                      >
-                        {d}
-                      </button>
-                    ))}
-                  </div>
-                )}
               </div>
             )}
           </div>

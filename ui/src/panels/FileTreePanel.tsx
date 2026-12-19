@@ -26,6 +26,7 @@ interface Props {
   token: string;
   selectedPath: string;
   refreshNonce: number;
+  onSwitchFolder: () => void;
   onSelectFile: (path: string) => void;
   onAttachEntry?: (entry: TreeEntry) => void;
 }
@@ -43,6 +44,7 @@ export function FileTreePanel({
   token,
   selectedPath,
   refreshNonce,
+  onSwitchFolder,
   onSelectFile,
   onAttachEntry,
 }: Props) {
@@ -171,6 +173,13 @@ export function FileTreePanel({
 
   return (
     <div className="flex h-full min-h-0 flex-col gap-2">
+      <button
+        type="button"
+        onClick={onSwitchFolder}
+        className="flex w-full items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-ink hover:bg-surface-hover"
+      >
+        <FolderOpen aria-hidden="true" className="h-4 w-4 text-accent" /> Switch Folder
+      </button>
       <div className="flex items-center gap-1.5">
         <div className="relative flex-1">
           <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-ink-muted" />

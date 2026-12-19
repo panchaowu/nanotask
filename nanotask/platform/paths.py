@@ -6,6 +6,7 @@ import os
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from string import ascii_uppercase
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,6 +28,36 @@ class AppPaths:
             self.logs_dir,
         ):
             directory.mkdir(parents=True, exist_ok=True)
+
+
+def list_filesystem_roots() -> list[str]:
+    """Return available drive roots on Windows, or the POSIX root."""
+    if sys.platform != "win32":
+        return ["/"]
+    from ctypes import windll
+
+    # Query assigned drive letters without touching removable or network drives.
+    mask = windll.kernel32.GetLogicalDrives()
+    return [f"{letter}:\\" for index, letter in enumerate(ascii_uppercase) if mask & (1 << index)]
+
+
+def list_quick_dirs() -> list[dict[str, str]]:
+    """Return shortcuts to common directories that exist under the user's home."""
+    home = Path.home()
+    candidates = [
+        ("Home", home),
+        ("Desktop", home / "Desktop"),
+        ("Documents", home / "Documents"),
+        ("Downloads", home / "Downloads"),
+    ]
+    return [{"label": label, "path": str(path)} for label, path in candidates if _is_directory(path)]
+
+
+def _is_directory(path: Path) -> bool:
+    try:
+        return path.is_dir()
+    except OSError:
+        return False
 
 
 def resolve_app_paths(override_home: str | Path | None = None) -> AppPaths:

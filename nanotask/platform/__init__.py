@@ -2,7 +2,12 @@
 
 from nanotask.platform.encoding import console_encoding, decode_output, decode_stream_chunk
 from nanotask.platform.lock import DirectoryLock, DirectoryLockedError
-from nanotask.platform.paths import AppPaths, resolve_app_paths
+from nanotask.platform.paths import (
+    AppPaths,
+    list_filesystem_roots,
+    list_quick_dirs,
+    resolve_app_paths,
+)
 from nanotask.platform.process import (
     ManagedProcess,
     format_command,
@@ -78,6 +83,8 @@ __all__ = [
     "decode_stream_chunk",
     "default_local_shell",
     "format_command",
+    "list_filesystem_roots",
+    "list_quick_dirs",
     "parse_ssh_config",
     "pick_free_loopback_port",
     "resolve_app_paths",

@@ -5,7 +5,7 @@ from __future__ import annotations
 import hmac
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from aiohttp import WSMsgType, web
@@ -13,6 +13,7 @@ from aiohttp.typedefs import Handler
 
 from nanotask.app import Harness, HostRegistry, RunSupervisor
 from nanotask.core import new_id
+from nanotask.platform import list_filesystem_roots, list_quick_dirs
 from nanotask.server.hub import ControlPlaneHub
 from nanotask.server.protocol import ServerMessage
 from nanotask.server.terminal_api import register_terminal_routes
@@ -151,30 +152,66 @@ def _make_fs_dirs_handler(hub: ControlPlaneHub) -> Any:
     async def fs_dirs(request: web.Request) -> web.Response:
         host_id = request.query.get("host_id", "local").strip() or "local"
         raw = request.query.get("path", "").strip()
+        show_hidden = request.query.get("show_hidden") == "1"
         cfg = hub.hosts.get_config(host_id)
         if cfg.mode != "local":
             remote_path = raw if raw.startswith("/") else cfg.workspace
             target = hub.hosts.create_execution_target(host_id, workspace="/")
             try:
-                entries = await target.list_dir(remote_path)
+                children = await target.list_dir(remote_path)
             except Exception as exc:
                 return web.json_response({"error": str(exc)}, status=400)
-            dirs = [e.path for e in entries if e.is_dir and not Path(e.path).name.startswith(".")]
-            parent = str(Path(remote_path).parent).replace("\\", "/") if remote_path != "/" else ""
-            return web.json_response({"current": remote_path, "parent": parent, "dirs": dirs[:200]})
+            entries = []
+            for remote_child in children:
+                name = PurePosixPath(remote_child.path).name
+                if remote_child.is_dir and (show_hidden or not name.startswith(".")):
+                    entries.append({"name": name, "path": remote_child.path, "is_git": False})
+                    if len(entries) == 200:
+                        break
+            path = PurePosixPath(remote_path)
+            return web.json_response({
+                "current": remote_path,
+                "parent": str(path.parent) if path.parent != path else "",
+                "dirs": [entry["path"] for entry in entries],
+                "roots": ["/"],
+                "quick_paths": [
+                    {"label": "Workspace", "path": cfg.workspace},
+                    {"label": "Root", "path": "/"},
+                ],
+                "entries": entries,
+            })
 
         target_local = Path(raw).expanduser().resolve() if raw else Path(cfg.workspace).resolve()
         if not target_local.is_dir():
             return web.json_response({"error": f"not a directory: {target_local}"}, status=400)
-        dirs_local: list[str] = []
+        entries_local = []
         try:
             for child in sorted(target_local.iterdir(), key=lambda p: p.name.casefold()):
-                if child.is_dir() and not child.name.startswith("."):
-                    dirs_local.append(str(child))
+                if not show_hidden and child.name.startswith("."):
+                    continue
+                try:
+                    if not child.is_dir():
+                        continue
+                except OSError:
+                    continue
+                try:
+                    is_git = (child / ".git").exists()
+                except OSError:
+                    is_git = False
+                entries_local.append({"name": child.name, "path": str(child), "is_git": is_git})
+                if len(entries_local) == 200:
+                    break
         except PermissionError:
             pass
         parent_local = str(target_local.parent) if target_local.parent != target_local else ""
-        return web.json_response({"current": str(target_local), "parent": parent_local, "dirs": dirs_local[:200]})
+        return web.json_response({
+            "current": str(target_local),
+            "parent": parent_local,
+            "dirs": [entry["path"] for entry in entries_local],
+            "roots": list_filesystem_roots(),
+            "quick_paths": list_quick_dirs(),
+            "entries": entries_local,
+        })
 
     return fs_dirs
 

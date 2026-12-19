@@ -72,7 +72,8 @@ ignore = ["E501"]
 max-complexity = 15
 
 [tool.mypy]
-python_version = "3.11"
+# Match the CI and self-development type-checking target; runtime remains >=3.11.
+python_version = "3.12"
 strict = true
 warn_unused_ignores = true
 warn_redundant_casts = true

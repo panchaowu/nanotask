@@ -1,7 +1,8 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
-import { beforeEach, describe, expect, it } from "vitest";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../App";
 import { useAppStore } from "../store/useAppStore";
+import { NanoTaskWSClient } from "../transport/wsClient";
 
 const SAMPLE_FIXTURE_JSONL = [
   JSON.stringify({
@@ -109,6 +110,71 @@ describe("NanoTask V2 Full WebUI (Offline Fixture Replay + Tabs + Settings + Aut
       expect(screen.getByPlaceholderText(/Paste token/i)).toBeInTheDocument();
     } finally {
       globalThis.fetch = origFetch;
+    }
+  });
+
+  it("browses and switches workspace folders from the file tree and host editor", async () => {
+    const wsSend = vi.spyOn(NanoTaskWSClient.prototype, "send").mockImplementation(() => {});
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = new URL(String(input), window.location.href);
+      if (url.pathname !== "/api/fs/dirs") return Response.json({ entries: [] });
+      const path = url.searchParams.get("path");
+      const current = path === "." ? "/work" : path;
+      const entries = current === "/work" ? [
+        { name: "project", path: "/work/project", is_git: true },
+        { name: "ordinary", path: "/work/ordinary", is_git: false },
+        ...(url.searchParams.get("show_hidden") === "1"
+          ? [{ name: ".cache", path: "/work/.cache", is_git: false }]
+          : []),
+      ] : [];
+      return Response.json({ current, roots: ["/"], quick_paths: [{ label: "Home", path: "/home" }], entries });
+    });
+    try {
+      render(<App />);
+      fireEvent.click(screen.getByRole("button", { name: "Switch Folder" }));
+      const modal = within(screen.getByRole("dialog", { name: "Choose Workspace Folder" }));
+      expect(modal.getByRole("region", { name: "Recent Workspaces" })).toBeInTheDocument();
+      const shortcuts = within(modal.getByRole("region", { name: "Drives / Quick Access" }));
+      expect(await shortcuts.findByRole("button", { name: "/" })).toBeInTheDocument();
+      expect(shortcuts.getByRole("button", { name: "Home" })).toBeInTheDocument();
+      expect(modal.getByText("git")).toBeInTheDocument();
+      fireEvent.change(modal.getByRole("searchbox", { name: "Filter folders" }), { target: { value: "ord" } });
+      expect(modal.queryByText("git")).not.toBeInTheDocument();
+      fireEvent.change(modal.getByRole("searchbox", { name: "Filter folders" }), { target: { value: "" } });
+      expect(modal.queryByRole("button", { name: ".cache" })).not.toBeInTheDocument();
+      fireEvent.click(modal.getByRole("checkbox", { name: "Show hidden" }));
+      expect(await modal.findByRole("button", { name: ".cache" })).toBeInTheDocument();
+      fireEvent.click(modal.getByRole("button", { name: "project git" }));
+      const trail = within(modal.getByRole("navigation", { name: "Workspace breadcrumbs" }));
+      expect(await trail.findByRole("button", { name: "project" })).toHaveAttribute("aria-current", "location");
+      fireEvent.click(trail.getByRole("button", { name: "work" }));
+      expect(await modal.findByRole("button", { name: "project git" })).toBeInTheDocument();
+      const pathInput = modal.getByRole("textbox", { name: "Folder path" });
+      fireEvent.change(pathInput, { target: { value: "/work/project" } });
+      fireEvent.submit(pathInput.closest("form")!);
+      await trail.findByRole("button", { name: "project" });
+      const treeRequests = () => fetchMock.mock.calls.filter(([url]) => String(url).startsWith("/api/workspace/tree?")).length;
+      const priorTreeRequests = treeRequests();
+      fireEvent.click(modal.getByRole("button", { name: "Open Current Folder" }));
+      expect(wsSend).toHaveBeenCalledWith({ type: "cmd.host.configure", payload: { host_id: "local", workspace: "/work/project" } });
+      expect(screen.queryByRole("dialog", { name: "Choose Workspace Folder" })).not.toBeInTheDocument();
+
+      const snapshot = useAppStore.getState().snapshot;
+      act(() => useAppStore.getState().applyServerMessage({
+        type: "state.snapshot", seq: snapshot.seq + 1,
+        payload: { ...snapshot, seq: snapshot.seq + 1, hosts: [{ ...snapshot.hosts[0], workspace: "/work/project" }] },
+      }));
+      await waitFor(() => expect(treeRequests()).toBeGreaterThan(priorTreeRequests));
+      fireEvent.click(screen.getByRole("button", { name: "Sessions (0)" }));
+      fireEvent.click(screen.getByTitle("Edit workspace path"));
+      fireEvent.click(screen.getByRole("button", { name: "Browse" }));
+      const reopened = within(screen.getByRole("dialog", { name: "Choose Workspace Folder" }));
+      const recent = within(reopened.getByRole("region", { name: "Recent Workspaces" }));
+      fireEvent.click(recent.getByRole("button", { name: "/work/project" }));
+      expect(await reopened.findByRole("button", { name: "project" })).toHaveAttribute("aria-current", "location");
+    } finally {
+      wsSend.mockRestore();
+      fetchMock.mockRestore();
     }
   });
 
