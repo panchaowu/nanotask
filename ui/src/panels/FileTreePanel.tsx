@@ -9,6 +9,7 @@ import {
   RefreshCw,
   Search,
 } from "lucide-react";
+import { t } from "../i18n";
 
 export const NT_DRAG_MIME = "application/x-nanotask-entry";
 
@@ -178,7 +179,7 @@ export function FileTreePanel({
         onClick={onSwitchFolder}
         className="flex w-full items-center gap-2 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs font-medium text-ink hover:bg-surface-hover"
       >
-        <FolderOpen aria-hidden="true" className="h-4 w-4 text-accent" /> Switch Folder
+        <FolderOpen aria-hidden="true" className="h-4 w-4 text-accent" /> {t("Switch Folder")}
       </button>
       <div className="flex items-center gap-1.5">
         <div className="relative flex-1">
@@ -186,13 +187,13 @@ export function FileTreePanel({
           <input
             value={filter}
             onChange={(e) => setFilter(e.target.value)}
-            placeholder="Filter files..."
+            placeholder={t("Filter files...")}
             className="w-full rounded-lg border border-line bg-canvas py-1.5 pl-8 pr-2 text-xs text-ink placeholder-ink-muted focus:border-accent focus:outline-none"
           />
         </div>
         <button
           type="button"
-          title="Refresh workspace tree"
+          title={t("Refresh workspace tree")}
           onClick={() => void loadDir(".")}
           className="rounded-lg border border-line p-1.5 text-ink-secondary hover:bg-surface-hover hover:text-ink"
         >
@@ -210,7 +211,7 @@ export function FileTreePanel({
         {renderEntries(".", 0)}
         {!loading["."] && (childrenByDir["."] ?? []).length === 0 && !error && (
           <div className="px-2 py-4 text-center text-xs text-ink-muted">
-            Empty directory
+            {t("Empty directory")}
           </div>
         )}
       </div>

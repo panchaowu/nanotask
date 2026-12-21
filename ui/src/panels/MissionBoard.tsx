@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { useState } from "react";
 import type { MissionView } from "../generated/protocol";
+import { t } from "../i18n";
 
 interface BoardProps {
   mission: MissionView;
@@ -35,10 +36,10 @@ export function MissionBoard({
   const activeIdx = mission.phases.findIndex((p) => p.status === "in_progress");
   const activePhase = activeIdx >= 0 ? mission.phases[activeIdx] : null;
   const phaseBadge = activePhase
-    ? `Phase ${activeIdx + 1}/${totalPhases} · ${activePhase.title}`
+    ? `${t("Phase {i}/{total}", { i: activeIdx + 1, total: totalPhases })} · ${activePhase.title}`
     : totalPhases > 0
-      ? `${donePhases}/${totalPhases} phases complete`
-      : mission.goal || "Mission Active";
+      ? t("{done}/{total} phases complete", { done: donePhases, total: totalPhases })
+      : mission.goal || t("Mission Active");
 
   const hasFindings =
     mission.discoveries.length > 0 ||
@@ -69,7 +70,7 @@ export function MissionBoard({
         <div className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] text-ink-muted">
           {mission.discoveries.length > 0 && (
             <span className="rounded bg-ok/15 px-1.5 py-0.5 text-ok">
-              {mission.discoveries.length} findings
+              {mission.discoveries.length} {t("findings")}
             </span>
           )}
           {mission.dead_ends.length > 0 && (
@@ -86,10 +87,10 @@ export function MissionBoard({
             <button
               type="button"
               onClick={onOpenMissionPanel}
-              title="Open full Mission Board in main workbench"
+              title={t("Open full Mission Board in main workbench")}
               className="inline-flex items-center gap-1 rounded border border-line bg-canvas px-1.5 py-0.5 font-sans text-[11px] text-ink-secondary hover:border-accent hover:text-accent"
             >
-              <ExternalLink className="h-3 w-3" /> Board
+              <ExternalLink className="h-3 w-3" /> {t("Board")}
             </button>
           )}
         </div>
@@ -99,7 +100,7 @@ export function MissionBoard({
         <div className="max-h-72 space-y-3 overflow-y-auto border-t border-line px-3.5 py-3">
           {mission.goal && (
             <div className="text-xs text-ink-secondary">
-              <span className="font-semibold text-ink">Goal: </span>
+              <span className="font-semibold text-ink">{t("Goal: ")}</span>
               {mission.goal}
             </div>
           )}
@@ -169,7 +170,7 @@ export function MissionBoard({
                         : "bg-canvas text-ink-secondary hover:bg-surface-hover"
                     }`}
                   >
-                    <Lightbulb className="h-3 w-3" /> Discoveries ({mission.discoveries.length})
+                    <Lightbulb className="h-3 w-3" /> {t("Discoveries")} ({mission.discoveries.length})
                   </button>
                 )}
                 {mission.dead_ends.length > 0 && (
@@ -195,7 +196,7 @@ export function MissionBoard({
                         : "bg-canvas text-ink-secondary hover:bg-surface-hover"
                     }`}
                   >
-                    <HelpCircle className="h-3 w-3" /> Questions ({mission.open_questions.length})
+                    <HelpCircle className="h-3 w-3" /> {t("Questions")} ({mission.open_questions.length})
                   </button>
                 )}
                 {mission.replan_log.length > 0 && (
@@ -279,7 +280,7 @@ export function MissionPanel({ mission, runId, turn, status }: PanelProps) {
           style={{ maxWidth: "var(--nt-read-width)" }}
         >
           <Compass className="mx-auto h-9 w-9 text-accent opacity-80" />
-          <h2 className="mt-3 text-base font-semibold text-ink">No Active Mission Board Yet</h2>
+          <h2 className="mt-3 text-base font-semibold text-ink">{t("No Active Mission Board Yet")}</h2>
           <p className="mx-auto mt-1.5 max-w-lg text-xs leading-relaxed text-ink-muted">
             On multi-step or long-horizon exploration tasks, NanoTask dynamically maintains phases,
             verified discoveries (with evidence), ruled-out dead ends, and replans here via{" "}
@@ -388,13 +389,13 @@ export function MissionPanel({ mission, runId, turn, status }: PanelProps) {
                         </div>
                         {p.objective && (
                           <div className="text-xs text-ink-secondary">
-                            <span className="font-medium text-ink-muted">Objective: </span>
+                            <span className="font-medium text-ink-muted">{t("Objective: ")}</span>
                             {p.objective}
                           </div>
                         )}
                         {p.outcome && (
                           <div className="text-xs text-ok">
-                            <span className="font-medium">Outcome: </span>
+                            <span className="font-medium">{t("Outcome: ")}</span>
                             {p.outcome}
                           </div>
                         )}
@@ -413,10 +414,10 @@ export function MissionPanel({ mission, runId, turn, status }: PanelProps) {
             <div className="rounded-2xl border border-line bg-surface p-4">
               <div className="mb-2.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ok">
                 <Lightbulb className="h-4 w-4" />
-                Verified Discoveries &amp; Hypotheses ({mission.discoveries.length})
+                {t("Verified Discoveries & Hypotheses")} ({mission.discoveries.length})
               </div>
               {mission.discoveries.length === 0 ? (
-                <div className="text-xs text-ink-muted">No discoveries recorded yet.</div>
+                <div className="text-xs text-ink-muted">{t("No discoveries recorded yet.")}</div>
               ) : (
                 <div className="space-y-2 text-xs">
                   {mission.discoveries.map((d) => (
@@ -454,7 +455,7 @@ export function MissionPanel({ mission, runId, turn, status }: PanelProps) {
                   Ruled-Out Dead Ends ({mission.dead_ends.length})
                 </div>
                 {mission.dead_ends.length === 0 ? (
-                  <div className="text-xs text-ink-muted">No dead ends recorded.</div>
+                  <div className="text-xs text-ink-muted">{t("No dead ends recorded.")}</div>
                 ) : (
                   <ul className="space-y-1.5 text-xs text-ink-secondary">
                     {mission.dead_ends.map((de, i) => (
@@ -475,7 +476,7 @@ export function MissionPanel({ mission, runId, turn, status }: PanelProps) {
                     <div className="mb-3">
                       <div className="mb-1.5 flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-warn">
                         <HelpCircle className="h-3.5 w-3.5" />
-                        Open Questions ({mission.open_questions.length})
+                        {t("Open Questions")} ({mission.open_questions.length})
                       </div>
                       <ul className="space-y-1 text-xs text-ink-secondary">
                         {mission.open_questions.map((q, i) => (

@@ -27,6 +27,7 @@ import { MarkdownView } from "./MarkdownView";
 import { MissionBoard } from "./MissionBoard";
 import { LiveToolCard, ToolCallCard } from "./ToolCallCard";
 import { describeTool } from "./toolDisplay";
+import { t } from "../i18n";
 
 interface Props {
   runs: RunView[];
@@ -452,10 +453,10 @@ export function TimelinePanel({
           <div className="flex flex-col items-center gap-2 text-center">
             <Upload className="h-8 w-8 text-accent" />
             <div className="text-sm font-semibold text-ink">
-              Drop files, folders, or screenshots to attach
+              {t("Drop files, folders, or screenshots to attach")}
             </div>
             <div className="text-xs text-ink-muted">
-              Contents & images are automatically injected into the next turn
+              {t("Contents & images are automatically injected into the next turn")}
             </div>
           </div>
         </div>
@@ -504,12 +505,12 @@ export function TimelinePanel({
                     <ChevronRight className="h-4 w-4" />
                   )}
                   <ShieldCheck className="h-4 w-4 text-accent" />
-                  System Prompt & Active Tools ({latestTools.length})
+                  {t("System Prompt & Active Tools ({n})", { n: latestTools.length })}
                 </button>
                 <button
                   type="button"
                   onClick={() => setCompactTools((v) => !v)}
-                  title="Switch between full tool cards and compact phase-focused view"
+                  title={t("Switch between full tool cards and compact phase-focused view")}
                   className={`rounded-md border px-2 py-0.5 font-mono text-[11px] transition ${
                     compactTools
                       ? "border-accent bg-accent-soft text-accent"
@@ -544,7 +545,7 @@ export function TimelinePanel({
           {runs.length === 0 && (
             <div className="mx-auto mt-14 max-w-xl rounded-2xl border border-line bg-surface p-7 text-center">
               <Terminal className="mx-auto h-8 w-8 text-accent" />
-              <h2 className="mt-3 text-lg font-semibold text-ink">NanoTask V2 Ready</h2>
+              <h2 className="mt-3 text-lg font-semibold text-ink">{t("NanoTask V2 Ready")}</h2>
               <p className="mt-2 text-sm leading-relaxed text-ink-secondary">
                 Target:{" "}
                 <code className="rounded bg-codebg px-1.5 py-0.5 font-mono text-accent">
@@ -556,9 +557,9 @@ export function TimelinePanel({
                 </code>
               </p>
               <p className="mt-2 text-xs text-ink-muted">
-                Drag files/folders here, type <code className="font-mono text-accent">@</code> to
+                {t("Drag files/folders here, type")} <code className="font-mono text-accent">@</code> to
                 reference files, select code + <code className="font-mono">Ctrl+L</code>, or{" "}
-                <code className="font-mono">Ctrl+V</code> paste screenshots directly.
+                <code className="font-mono">Ctrl+V</code> {t("paste screenshots directly.")}
               </p>
             </div>
           )}
@@ -685,7 +686,7 @@ export function TimelinePanel({
                           onRequestRestore && (
                             <button
                               type="button"
-                              title="Restore workspace & chat to checkpoint before this prompt"
+                              title={t("Restore workspace & chat to checkpoint before this prompt")}
                               onClick={() =>
                                 onRequestRestore(
                                   run.run_id,
@@ -695,7 +696,7 @@ export function TimelinePanel({
                               }
                               className="inline-flex items-center gap-1 rounded-md border border-line bg-surface px-2 py-0.5 font-sans text-xs font-medium text-ink-secondary transition hover:border-accent hover:text-accent"
                             >
-                              <RotateCcw className="h-3 w-3" /> Restore
+                              <RotateCcw className="h-3 w-3" /> {t("Restore")}
                             </button>
                           )}
                         <span>
@@ -717,7 +718,7 @@ export function TimelinePanel({
                       <details className="mb-3 rounded-xl border border-line bg-codebg px-3.5 py-2.5 text-xs text-ink-secondary">
                         <summary className="flex cursor-pointer items-center gap-1.5 font-medium text-ink">
                           <Brain className="h-4 w-4 text-accent" />
-                          Reasoning Summary
+                          {t("Reasoning Summary")}
                         </summary>
                         <pre className="nt-code mt-2 whitespace-pre-wrap break-words text-ink-secondary">
                           {entry.reasoning_summary}
@@ -777,7 +778,7 @@ export function TimelinePanel({
                     onClick={onCancel}
                     className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-bad/15 px-2.5 py-1 text-xs font-medium text-bad hover:bg-bad/25"
                   >
-                    <Square className="h-3 w-3" /> Stop
+                    <Square className="h-3 w-3" /> {t("Stop")}
                   </button>
                 </div>
               )}
@@ -785,7 +786,7 @@ export function TimelinePanel({
               {(run.error || canResume) && (
                 <div className="flex items-start justify-between gap-3 rounded-xl border border-bad/45 bg-bad/10 px-4 py-3 text-sm text-bad">
                   <div className="min-w-0 flex-1 break-words">
-                    <div className="font-semibold">Run {canResume ? run.status : "failed"}</div>
+                    <div className="font-semibold">{t("Run {status}", { status: canResume ? run.status : "failed" })}</div>
                     <div className="mt-0.5 font-mono text-xs">{run.error}</div>
                   </div>
                   {canResume && onResume && !isRunning && (
@@ -794,7 +795,7 @@ export function TimelinePanel({
                       onClick={() => onResume(run.run_id)}
                       className="rounded-lg border border-line bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:bg-surface-hover"
                     >
-                      Resume Checkpoint
+                      {t("Resume Checkpoint")}
                     </button>
                   )}
                   {run.user_prompt && !isRunning && (
@@ -806,7 +807,7 @@ export function TimelinePanel({
                       }}
                       className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-bad/40 bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:bg-surface-hover"
                     >
-                      <RotateCcw className="h-3 w-3" /> Retry
+                      <RotateCcw className="h-3 w-3" /> {t("Retry")}
                     </button>
                   )}
                 </div>
@@ -886,9 +887,9 @@ export function TimelinePanel({
 
           <div className="flex flex-wrap items-center justify-between gap-1 px-1 text-xs text-ink-muted">
             <div className="flex min-w-0 items-center gap-1.5">
-              <span className="hidden truncate sm:inline">Target <strong className="font-mono text-ink-secondary">{activeHostId}</strong></span>
+              <span className="hidden truncate sm:inline">{t("Target ")}<strong className="font-mono text-ink-secondary">{activeHostId}</strong></span>
               {quickControls}
-              {uploading && <span className="ml-2 text-accent">Uploading...</span>}
+              {uploading && <span className="ml-2 text-accent">{t("Uploading...")}</span>}
             </div>
             <div className="flex items-center gap-1.5">
               <button
@@ -909,11 +910,11 @@ export function TimelinePanel({
               </button>
               <button
                 type="button"
-                title="Attach files or screenshots"
+                title={t("Attach files or screenshots")}
                 onClick={() => fileInputRef.current?.click()}
                 className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-ink-secondary hover:bg-surface-hover hover:text-ink"
               >
-                <Paperclip className="h-3.5 w-3.5" /> Attach
+                <Paperclip className="h-3.5 w-3.5" /> {t("Attach")}
               </button>
               <input
                 ref={fileInputRef}
@@ -931,7 +932,7 @@ export function TimelinePanel({
                   onClick={onFork}
                   className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-ink-secondary hover:bg-surface-hover hover:text-ink"
                 >
-                  <GitFork className="h-3.5 w-3.5" /> Fork Run
+                  <GitFork className="h-3.5 w-3.5" /> {t("Fork Run")}
                 </button>
               )}
             </div>
@@ -973,8 +974,8 @@ export function TimelinePanel({
               }}
               placeholder={
                 isRunning
-                  ? "Steer active run mid-flight (Enter to inject before next turn)..."
-                  : "Type @ to attach files, drag files/images here, or Ctrl+V screenshot... (Enter to send)"
+                  ? t("Steer active run mid-flight (Enter to inject before next turn)...")
+                  : t("Type @ to attach files, drag files/images here, or Ctrl+V screenshot... (Enter to send)")
               }
               className="flex-1 resize-none rounded-xl border border-line-strong bg-surface px-4 py-2.5 text-sm text-ink placeholder-ink-muted focus:border-accent focus:outline-none"
             />
@@ -984,7 +985,7 @@ export function TimelinePanel({
                 onClick={onCancel}
                 className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-bad px-4 text-sm font-medium text-white hover:opacity-90"
               >
-                <Square className="h-4 w-4" /> Stop
+                <Square className="h-4 w-4" /> {t("Stop")}
               </button>
             )}
             <button
@@ -993,7 +994,7 @@ export function TimelinePanel({
               className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-accent px-5 text-sm font-semibold text-accent-ink transition hover:bg-accent-hover"
             >
               {isRunning ? <Compass className="h-4 w-4" /> : <Send className="h-4 w-4" />}
-              {isRunning ? "Steer" : "Run"}
+              {isRunning ? t("Steer") : t("Run")}
             </button>
           </div>
         </div>

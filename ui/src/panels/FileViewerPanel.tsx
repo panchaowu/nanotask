@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import { ensureLanguageLoaded, highlightCodeSync } from "../theme/highlighter";
 import { MarkdownView } from "./MarkdownView";
+import { t } from "../i18n";
 
 type ViewMode = "source" | "preview";
 const MARKDOWN_MODE_KEY = "nanotask.markdownFileMode";
@@ -249,7 +250,7 @@ export function FileViewerPanel({
       <div className="flex h-full items-center justify-center p-8 text-center">
         <div className="max-w-md space-y-2 rounded-2xl border border-dashed border-line-strong bg-surface/40 p-8">
           <FileCode className="mx-auto h-8 w-8 text-accent" />
-          <div className="text-base font-semibold text-ink">Workspace File Viewer & Editor</div>
+          <div className="text-base font-semibold text-ink">{t("Workspace File Viewer & Editor")}</div>
           <p className="text-sm text-ink-muted">
             Select any file from the left tree (Local or SSH) to view with Shiki highlighting, quote
             line ranges to AI, or quick-edit and save.
@@ -272,7 +273,7 @@ export function FileViewerPanel({
           )}
           {editing && draft !== file?.content && (
             <span className="rounded-full bg-warn/20 px-2 py-0.5 text-[11px] font-medium text-warn">
-              Unsaved
+              {t("Unsaved")}
             </span>
           )}
           {saveToast && <span className="font-medium text-ok">{saveToast}</span>}
@@ -280,7 +281,7 @@ export function FileViewerPanel({
 
         <div className="flex flex-wrap items-center gap-1.5">
           {isMarkdown && (
-            <div role="group" aria-label="Markdown view" className="inline-flex rounded-lg border border-line p-0.5">
+            <div role="group" aria-label={t("Markdown view")} className="inline-flex rounded-lg border border-line p-0.5">
               {(["source", "preview"] as const).map((option) => (
                 <button
                   key={option}
@@ -313,7 +314,7 @@ export function FileViewerPanel({
                 onClick={onOpenChanges}
                 className="inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-ink-secondary hover:bg-surface-hover hover:text-ink"
               >
-                <FileDiff className="h-3.5 w-3.5" /> Diff
+                <FileDiff className="h-3.5 w-3.5" /> {t("Diff")}
               </button>
               <button
                 type="button"
@@ -336,7 +337,7 @@ export function FileViewerPanel({
                   }}
                   className="inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 font-medium text-ink hover:bg-surface-hover"
                 >
-                  <Pencil className="h-3.5 w-3.5" /> Edit
+                  <Pencil className="h-3.5 w-3.5" /> {t("Edit")}
                 </button>
               )}
             </>
@@ -360,7 +361,7 @@ export function FileViewerPanel({
                 }}
                 className="inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-ink-secondary hover:bg-surface-hover"
               >
-                <X className="h-3.5 w-3.5" /> Cancel
+                <X className="h-3.5 w-3.5" /> {t("Cancel")}
               </button>
             </>
           )}
@@ -372,7 +373,7 @@ export function FileViewerPanel({
       )}
 
       {loading && (
-        <div className="p-6 text-sm text-ink-muted">Loading {filePath}...</div>
+        <div className="p-6 text-sm text-ink-muted">{t("Loading {path}...", { path: filePath })}</div>
       )}
 
       {!loading && file?.is_binary && (
@@ -383,7 +384,7 @@ export function FileViewerPanel({
 
       {!loading && file && !file.is_binary && file.truncated && (
         <div className="shrink-0 border-b border-warn/35 bg-warn/10 px-4 py-1.5 text-xs text-warn">
-          Only part of this file was loaded (read-only).
+          {t("Only part of this file was loaded (read-only).")}
         </div>
       )}
 
@@ -396,7 +397,7 @@ export function FileViewerPanel({
       {!loading && file && !file.is_binary && editing && !preview && (
         <div className="min-h-0 flex-1 p-3">
           <textarea
-            aria-label="File contents"
+            aria-label={t("File contents")}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
@@ -443,7 +444,7 @@ export function FileViewerPanel({
                 >
                   <button
                     type="button"
-                    title="Click to quote line (Shift+Click for range)"
+                    title={t("Click to quote line (Shift+Click for range)")}
                     onClick={(e) => handleLineClick(lineNo, e.shiftKey)}
                     className="w-12 shrink-0 select-none pr-3 text-right font-mono text-xs text-ink-muted hover:text-accent"
                   >

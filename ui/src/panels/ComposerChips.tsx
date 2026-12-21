@@ -1,5 +1,6 @@
 import { ClipboardList, FileCode, FileDiff, Folder, Image as ImageIcon, Scissors, X } from "lucide-react";
 import type { AttachmentKind } from "../generated/protocol";
+import { t } from "../i18n";
 
 export interface DisplayChip {
   id: string;
@@ -63,7 +64,7 @@ export function ComposerChips({ chips, removable = false, onRemove, onOpenFile }
             {removable && onRemove && (
               <button
                 type="button"
-                title="Remove attachment"
+                title={t("Remove attachment")}
                 onClick={() => onRemove(chip.id)}
                 className="ml-0.5 rounded p-0.5 text-ink-muted hover:bg-surface-hover hover:text-bad"
               >

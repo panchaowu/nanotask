@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { FileCode, FileDiff, Image as ImageIcon, Maximize2, X } from "lucide-react";
 import type { ArtifactView } from "../generated/protocol";
+import { t } from "../i18n";
 
 interface Props {
   runId: string;
@@ -14,7 +15,7 @@ export function ArtifactPanel({ runId, token, artifacts }: Props) {
   if (artifacts.length === 0) {
     return (
       <div className="rounded-xl border border-dashed border-line-strong p-6 text-center text-sm text-ink-muted">
-        Screenshots, file diffs, and offloaded outputs produced during the run appear here.
+        {t("Screenshots, file diffs, and offloaded outputs produced during the run appear here.")}
       </div>
     );
   }
@@ -107,7 +108,7 @@ export function ArtifactPanel({ runId, token, artifacts }: Props) {
           </button>
           <img
             src={lightboxSrc}
-            alt="Full preview"
+            alt={t("Full preview")}
             className="max-h-full max-w-full rounded-xl border border-line-strong object-contain"
           />
         </div>

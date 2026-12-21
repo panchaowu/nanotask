@@ -11,6 +11,7 @@ import {
   Square,
 } from "lucide-react";
 import { ensureLanguageLoaded, highlightCodeSync } from "../theme/highlighter";
+import { t } from "../i18n";
 
 export interface ChangedFile {
   path: string;
@@ -230,7 +231,7 @@ export function DiffAuditPanel({
         <div className="flex items-center gap-3">
           <span className="flex items-center gap-1.5 text-sm font-semibold text-ink">
             <FileDiff className="h-4 w-4 text-accent" />
-            Changes Audit
+            {t("Changes Audit")}
           </span>
           {branch && (
             <span className="rounded-md border border-line bg-codebg px-2 py-0.5 font-mono text-ink-secondary">
@@ -257,7 +258,7 @@ export function DiffAuditPanel({
                   : "text-ink-secondary hover:text-ink"
               }`}
             >
-              <Rows2 className="h-3.5 w-3.5" /> Unified
+              <Rows2 className="h-3.5 w-3.5" /> {t("Unified")}
             </button>
             <button
               type="button"
@@ -268,12 +269,12 @@ export function DiffAuditPanel({
                   : "text-ink-secondary hover:text-ink"
               }`}
             >
-              <Columns2 className="h-3.5 w-3.5" /> Split
+              <Columns2 className="h-3.5 w-3.5" /> {t("Split")}
             </button>
           </div>
           <button
             type="button"
-            title="Refresh Git changes"
+            title={t("Refresh Git changes")}
             onClick={() => void loadChanges()}
             className="rounded-lg border border-line p-1.5 text-ink-secondary hover:bg-surface-hover hover:text-ink"
           >
@@ -288,14 +289,14 @@ export function DiffAuditPanel({
 
       {!isGitRepo ? (
         <div className="flex flex-1 items-center justify-center p-8 text-sm text-ink-muted">
-          Target workspace is not a Git repository. Switch to the Files tab to inspect files directly.
+          {t("Target workspace is not a Git repository. Switch to the Files tab to inspect files directly.")}
         </div>
       ) : files.length === 0 ? (
         <div className="flex flex-1 items-center justify-center p-8 text-center">
           <div className="space-y-1.5 rounded-2xl border border-dashed border-line-strong bg-surface/40 px-8 py-6">
-            <div className="text-sm font-semibold text-ink">Working Tree Clean</div>
+            <div className="text-sm font-semibold text-ink">{t("Working Tree Clean")}</div>
             <div className="text-xs text-ink-muted">
-              No uncommitted code modifications on <code className="font-mono">{hostId}</code>.
+              {t("No uncommitted code modifications on")} <code className="font-mono">{hostId}</code>.
             </div>
           </div>
         </div>
@@ -362,7 +363,7 @@ export function DiffAuditPanel({
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        title="Open in File Editor"
+                        title={t("Open in File Editor")}
                         onClick={() => onOpenFile(f.path)}
                         className="rounded p-0.5 text-ink-muted hover:bg-surface hover:text-ink"
                       >
@@ -374,12 +375,12 @@ export function DiffAuditPanel({
                           onClick={() => void doRevert(f)}
                           className="rounded bg-bad px-1.5 py-0.5 text-[10px] font-semibold text-white"
                         >
-                          Confirm Revert
+                          {t("Confirm Revert")}
                         </button>
                       ) : (
                         <button
                           type="button"
-                          title="Revert file"
+                          title={t("Revert file")}
                           onClick={() => setConfirmRevert(f.path)}
                           className="rounded p-0.5 text-ink-muted hover:bg-surface hover:text-bad"
                         >
@@ -399,7 +400,7 @@ export function DiffAuditPanel({
               <div className="sticky top-0 z-10 flex items-center justify-between border-b border-line bg-surface/95 px-4 py-2 text-xs backdrop-blur-xs">
                 <span className="font-mono font-medium text-ink">{activeFile.path}</span>
                 <span className="text-ink-muted">
-                  Hover any line and click <strong>+</strong> to send an inline review comment to AI
+                  {t("Hover any line and click")} <strong>+</strong> {t("to send an inline review comment to AI")}
                 </span>
               </div>
             )}
@@ -416,7 +417,7 @@ export function DiffAuditPanel({
                   rows={2}
                   value={commentDraft}
                   onChange={(e) => setCommentDraft(e.target.value)}
-                  placeholder="Describe what should be fixed or improved on this line..."
+                  placeholder={t("Describe what should be fixed or improved on this line...")}
                   className="w-full rounded-lg border border-line-strong bg-canvas p-2.5 text-xs text-ink focus:border-accent focus:outline-none"
                 />
                 <div className="mt-2 flex justify-end gap-2">
@@ -425,21 +426,21 @@ export function DiffAuditPanel({
                     onClick={() => setCommentTarget(null)}
                     className="rounded-lg border border-line px-3 py-1 text-ink-secondary hover:bg-surface-hover"
                   >
-                    Cancel
+                    {t("Cancel")}
                   </button>
                   <button
                     type="button"
                     onClick={() => submitComment(false)}
                     className="rounded-lg border border-accent/40 bg-accent-soft px-3 py-1 font-medium text-accent hover:opacity-90"
                   >
-                    Insert to Composer
+                    {t("Insert to Composer")}
                   </button>
                   <button
                     type="button"
                     onClick={() => submitComment(true)}
                     className="rounded-lg bg-accent px-3 py-1 font-semibold text-accent-ink hover:bg-accent-hover"
                   >
-                    Send to AI Now
+                    {t("Send to AI Now")}
                   </button>
                 </div>
               </div>
@@ -470,7 +471,7 @@ export function DiffAuditPanel({
                         {row.kind !== "hunk" && lineRef !== null && (
                           <button
                             type="button"
-                            title="Add inline review comment"
+                            title={t("Add inline review comment")}
                             onClick={() => setCommentTarget({ line: lineRef, code: row.text })}
                             className="rounded text-accent opacity-0 hover:bg-accent-soft group-hover:opacity-100"
                           >
@@ -523,7 +524,7 @@ export function DiffAuditPanel({
                           {rightRef !== null && (
                             <button
                               type="button"
-                              title="Add inline review comment"
+                              title={t("Add inline review comment")}
                               onClick={() =>
                                 setCommentTarget({
                                   line: rightRef,

@@ -3,6 +3,7 @@ import { Check, Copy, WrapText } from "lucide-react";
 import Markdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ensureLanguageLoaded, highlightCodeSync, normalizeLang } from "../theme/highlighter";
+import { t } from "../i18n";
 
 interface Props {
   content: string;
@@ -49,7 +50,7 @@ function CodeBlock({ children, className }: { children: React.ReactNode; classNa
         <div className="flex items-center gap-1">
           <button
             type="button"
-            title="Toggle line wrap"
+            title={t("Toggle line wrap")}
             onClick={() => setWrap((v) => !v)}
             className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition ${
               wrap
@@ -58,7 +59,7 @@ function CodeBlock({ children, className }: { children: React.ReactNode; classNa
             }`}
           >
             <WrapText className="h-3.5 w-3.5" />
-            Wrap
+            {t("Wrap")}
           </button>
           <button
             type="button"

@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Cpu, ImageOff, Pin, Zap } from "lucide-react";
 import type { ContextMeterView } from "../generated/protocol";
 import { ContextWindowPresets } from "./QuickModelBar";
+import { t } from "../i18n";
 
 interface Props {
   context: ContextMeterView;
@@ -28,7 +29,7 @@ export function ContextMeter({ context, systemPrompt = "", tools = [], onPinFact
       <div className="flex items-center justify-between">
         <span className="flex items-center gap-2 font-semibold text-ink">
           <Cpu className="h-4 w-4 text-accent" />
-          Context & Prompt Cache
+          {t("Context & Prompt Cache")}
         </span>
         <span className="font-mono text-xs text-ink-secondary">
           {context.occupancy_pct.toFixed(1)}%
@@ -41,14 +42,14 @@ export function ContextMeter({ context, systemPrompt = "", tools = [], onPinFact
 
       <div className="grid grid-cols-2 gap-2.5 text-xs">
         <div className="rounded-lg border border-line bg-codebg p-2.5">
-          <div className="text-ink-muted">Real Input Tokens / Context Window</div>
+          <div className="text-ink-muted">{t("Real Input Tokens / Context Window")}</div>
           <div className="mt-0.5 font-mono text-sm font-medium text-ink">
             {context.last_real_input_tokens.toLocaleString()} / {context.context_window_tokens.toLocaleString()}
           </div>
         </div>
         <div className="rounded-lg border border-line bg-codebg p-2.5">
           <div className="flex items-center gap-1 text-ink-muted">
-            <Zap className="h-3.5 w-3.5 text-ok" /> KV Cache Hit
+            <Zap className="h-3.5 w-3.5 text-ok" /> {t("KV Cache Hit")}
           </div>
           <div className="mt-0.5 font-mono text-sm font-medium text-ok">
             {context.cache_hit_pct.toFixed(1)}%
@@ -88,7 +89,7 @@ export function ContextMeter({ context, systemPrompt = "", tools = [], onPinFact
             ))}
           </ul>
         ) : (
-          <div className="text-xs text-ink-muted">No facts pinned yet.</div>
+          <div className="text-xs text-ink-muted">{t("No facts pinned yet.")}</div>
         )}
 
         {onPinFact && (
@@ -97,7 +98,7 @@ export function ContextMeter({ context, systemPrompt = "", tools = [], onPinFact
               value={factDraft}
               onChange={(e) => setFactDraft(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && handlePin()}
-              placeholder="Pin an invariant fact..."
+              placeholder={t("Pin an invariant fact...")}
               className="flex-1 rounded-lg border border-line-strong bg-canvas px-3 py-1.5 text-xs text-ink placeholder-ink-muted focus:border-accent focus:outline-none"
             />
             <button
@@ -105,7 +106,7 @@ export function ContextMeter({ context, systemPrompt = "", tools = [], onPinFact
               onClick={handlePin}
               className="rounded-lg bg-accent px-3 py-1.5 text-xs font-medium text-accent-ink hover:bg-accent-hover"
             >
-              Pin
+              {t("Pin")}
             </button>
           </div>
         )}
@@ -113,7 +114,7 @@ export function ContextMeter({ context, systemPrompt = "", tools = [], onPinFact
 
       {systemPrompt && (
         <div className="space-y-1.5 border-t border-line pt-3">
-          <div className="text-xs font-medium text-ink-secondary">System Prompt (Block 0)</div>
+          <div className="text-xs font-medium text-ink-secondary">{t("System Prompt (Block 0)")}</div>
           <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-line bg-codebg p-2.5 font-mono text-xs text-ink-secondary">
             {systemPrompt}
           </pre>
@@ -122,7 +123,7 @@ export function ContextMeter({ context, systemPrompt = "", tools = [], onPinFact
 
       {tools.length > 0 && (
         <div className="space-y-1.5 border-t border-line pt-3">
-          <div className="text-xs font-medium text-ink-secondary">Active Tools ({tools.length})</div>
+          <div className="text-xs font-medium text-ink-secondary">{t("Active Tools ({n})", { n: tools.length })}</div>
           <div className="flex flex-wrap gap-1.5">
             {tools.map((t) => (
               <span

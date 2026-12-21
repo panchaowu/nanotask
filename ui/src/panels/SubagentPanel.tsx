@@ -17,6 +17,7 @@ import type { RunView } from "../generated/protocol";
 import { MarkdownView } from "./MarkdownView";
 import { LiveToolCard, ToolCallCard } from "./ToolCallCard";
 import { describeTool } from "./toolDisplay";
+import { t } from "../i18n";
 
 interface Props {
   runs: Record<string, RunView>;
@@ -161,7 +162,7 @@ export function SubagentPanel({ runs, activeRunId, onSelectRun, onCancelRun, onO
             {isRunning && (
               <button
                 type="button"
-                title="Stop this subagent"
+                title={t("Stop this subagent")}
                 onClick={(e) => {
                   e.stopPropagation();
                   onCancelRun(run.run_id);
@@ -231,7 +232,7 @@ export function SubagentPanel({ runs, activeRunId, onSelectRun, onCancelRun, onO
         <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-2">
           {roots.length === 0 ? (
             <div className="rounded-xl border border-dashed border-line-strong p-6 text-center text-xs text-ink-muted">
-              No matching runs yet. Ask the agent to spawn sync or async subagents across any device.
+              {t("No matching runs yet. Ask the agent to spawn sync or async subagents across any device.")}
             </div>
           ) : (
             roots.map((r) => renderTreeNode(r, 0))
@@ -284,7 +285,7 @@ export function SubagentPanel({ runs, activeRunId, onSelectRun, onCancelRun, onO
                     onClick={() => onCancelRun(selectedRun.run_id)}
                     className="inline-flex items-center gap-1 rounded-lg bg-bad/15 px-2.5 py-1 font-medium text-bad hover:bg-bad/25"
                   >
-                    <Square className="h-3 w-3" /> Stop
+                    <Square className="h-3 w-3" /> {t("Stop")}
                   </button>
                 )}
                 {selectedRun.parent_run_id === null && (
@@ -293,7 +294,7 @@ export function SubagentPanel({ runs, activeRunId, onSelectRun, onCancelRun, onO
                     onClick={() => onSelectRun(selectedRun.run_id)}
                     className="rounded-lg border border-line px-2.5 py-1 text-ink-secondary hover:bg-surface-hover hover:text-ink"
                   >
-                    Focus in Chat
+                    {t("Focus in Chat")}
                   </button>
                 )}
               </div>
@@ -305,7 +306,7 @@ export function SubagentPanel({ runs, activeRunId, onSelectRun, onCancelRun, onO
               {selectedRun.user_prompt && (
                 <div className="rounded-xl border border-line bg-usercard p-3.5">
                   <div className="mb-1 text-[11px] font-semibold uppercase tracking-wider text-ink-muted">
-                    Assigned Task
+                    {t("Assigned Task")}
                   </div>
                   <div className="whitespace-pre-wrap text-sm text-ink">
                     {selectedRun.user_prompt}
@@ -346,7 +347,7 @@ export function SubagentPanel({ runs, activeRunId, onSelectRun, onCancelRun, onO
                 <div className="rounded-xl border border-accent/40 bg-surface p-4">
                   <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-accent">
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    Live Streaming Output
+                    {t("Live Streaming Output")}
                   </div>
                   <MarkdownView content={selectedRun.streaming_text} />
                 </div>
@@ -356,7 +357,7 @@ export function SubagentPanel({ runs, activeRunId, onSelectRun, onCancelRun, onO
               {selectedRun.final_text && (
                 <div className="rounded-xl border border-line bg-surface p-4">
                   <div className="mb-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
-                    Final Report
+                    {t("Final Report")}
                   </div>
                   <MarkdownView content={selectedRun.final_text} />
                 </div>

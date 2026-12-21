@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { KeyRound, Sparkles } from "lucide-react";
+import { t } from "../i18n";
 
 interface Props {
   initialToken: string;
@@ -37,22 +38,22 @@ export function AuthGate({ initialToken, error, onConnect }: Props) {
             <Sparkles className="h-5 w-5" />
           </div>
           <div>
-            <h1 className="text-base font-semibold text-ink">Connect to NanoTask V2</h1>
-            <p className="text-xs text-ink-muted">Token-protected control plane</p>
+            <h1 className="text-base font-semibold text-ink">{t("Connect to NanoTask V2")}</h1>
+            <p className="text-xs text-ink-muted">{t("Token-protected control plane")}</p>
           </div>
         </div>
 
         <div className="space-y-2">
           <label className="flex items-center gap-1.5 text-sm font-medium text-ink-secondary">
             <KeyRound className="h-4 w-4 text-accent" />
-            Session Token
+            {t("Session Token")}
           </label>
           <input
             type="password"
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => e.key === "Enter" && void submit()}
-            placeholder="Paste token from terminal (`?token=...`)"
+            placeholder={t("Paste token from terminal (`?token=...`)")}
             className="w-full rounded-xl border border-line-strong bg-canvas px-3.5 py-2.5 font-mono text-sm text-ink placeholder-ink-muted focus:border-accent focus:outline-none"
           />
         </div>

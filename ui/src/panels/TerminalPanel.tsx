@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { HostView } from "../generated/protocol";
+import { t as tr } from "../i18n";
 
 export interface TerminalEntryView {
   terminal_id: string;
@@ -632,7 +633,7 @@ export function TerminalPanel({
         <div className="flex min-w-0 items-center gap-2.5">
           <span className="flex items-center gap-1.5 border-b-2 border-accent pb-0.5 font-semibold text-ink">
             <Terminal className="h-3.5 w-3.5 text-accent" />
-            Terminal
+            {tr("Terminal")}
           </span>
           {activeEntry && (
             <span className="hidden truncate font-mono text-[11px] text-ink-secondary sm:inline">
@@ -661,7 +662,7 @@ export function TerminalPanel({
         <div className="flex items-center gap-1.5">
           <div className="flex items-center rounded-lg border border-line bg-surface">
             <select
-              aria-label="Target device for new terminal"
+              aria-label={tr("Target device for new terminal")}
               value={spawnHostId}
               onChange={(e) => void handleSelectDevice(e.target.value)}
               className="max-w-44 bg-transparent py-1 pl-2 pr-1 font-mono text-[11px] text-ink focus:outline-none"
@@ -680,7 +681,7 @@ export function TerminalPanel({
               className="inline-flex items-center gap-1 border-l border-line px-2 py-1 font-medium text-ink hover:bg-surface-hover disabled:opacity-50"
             >
               <Plus className="h-3.5 w-3.5 text-accent" />
-              <span>New</span>
+              <span>{tr("New")}</span>
             </button>
           </div>
 
@@ -688,7 +689,7 @@ export function TerminalPanel({
             <button
               type="button"
               onClick={attachCurrentTerminalToChat}
-              title="Attach visible terminal output to AI Chat"
+              title={tr("Attach visible terminal output to AI Chat")}
               className="rounded-md p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
             >
               <Paperclip className="h-3.5 w-3.5" />
@@ -697,7 +698,7 @@ export function TerminalPanel({
           <button
             type="button"
             onClick={() => xtermRef.current?.clear()}
-            title="Clear viewport"
+            title={tr("Clear viewport")}
             className="rounded-md p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
           >
             <Eraser className="h-3.5 w-3.5" />
@@ -705,7 +706,7 @@ export function TerminalPanel({
           <button
             type="button"
             onClick={() => void refreshTerminals()}
-            title="Refresh sessions"
+            title={tr("Refresh sessions")}
             className="rounded-md p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
           >
             <RefreshCw className="h-3.5 w-3.5" />
@@ -744,7 +745,7 @@ export function TerminalPanel({
             <button
               type="button"
               onClick={onCloseDrawer}
-              title="Hide terminal (Ctrl+`)"
+              title={tr("Hide terminal (Ctrl+`)")}
               className="rounded-md p-1 text-ink-muted hover:bg-surface-hover hover:text-ink"
             >
               <X className="h-3.5 w-3.5" />
@@ -811,7 +812,7 @@ export function TerminalPanel({
                     className="inline-flex items-center gap-1 text-ink-muted hover:text-ink"
                   >
                     <Sparkles className="h-3 w-3 text-accent" />
-                    <span>Tab: shell complete · Ctrl+Space: smart suggestions</span>
+                    <span>{tr("Tab: shell complete · Ctrl+Space: smart suggestions")}</span>
                   </button>
                 )}
               </div>
@@ -834,7 +835,7 @@ export function TerminalPanel({
                     onClick={() => void killOrDelete(activeEntry.terminal_id)}
                     className="inline-flex items-center gap-1 rounded bg-bad/15 px-2 py-0.5 font-medium text-bad hover:bg-bad/25"
                   >
-                    <Square className="h-2.5 w-2.5" /> Stop
+                    <Square className="h-2.5 w-2.5" /> {tr("Stop")}
                   </button>
                 ) : (
                   <button
@@ -842,7 +843,7 @@ export function TerminalPanel({
                     onClick={() => void killOrDelete(activeEntry.terminal_id)}
                     className="inline-flex items-center gap-1 rounded border border-line px-2 py-0.5 text-ink-secondary hover:bg-surface-hover hover:text-ink"
                   >
-                    <X className="h-2.5 w-2.5" /> Dismiss
+                    <X className="h-2.5 w-2.5" /> {tr("Dismiss")}
                   </button>
                 )}
               </div>
@@ -859,7 +860,7 @@ export function TerminalPanel({
                 Shells ({ptyEntries.length})
               </div>
               {ptyEntries.length === 0 ? (
-                <div className="px-2 py-1 text-[11px] text-ink-muted">No open shells</div>
+                <div className="px-2 py-1 text-[11px] text-ink-muted">{tr("No open shells")}</div>
               ) : (
                 <div className="space-y-0.5">
                   {ptyEntries.map((t) => {
@@ -894,7 +895,7 @@ export function TerminalPanel({
                           />
                           <button
                             type="button"
-                            title="Close terminal"
+                            title={tr("Close terminal")}
                             onClick={() => void killOrDelete(t.terminal_id)}
                             className="rounded p-0.5 text-ink-muted opacity-0 hover:bg-surface hover:text-bad group-hover:opacity-100"
                           >
@@ -914,7 +915,7 @@ export function TerminalPanel({
                 Running Tasks ({runningTasks.length})
               </div>
               {runningTasks.length === 0 ? (
-                <div className="px-2 py-1 text-[11px] text-ink-muted">No active background jobs</div>
+                <div className="px-2 py-1 text-[11px] text-ink-muted">{tr("No active background jobs")}</div>
               ) : (
                 <div className="space-y-0.5">
                   {runningTasks.map((t) => {
@@ -942,7 +943,7 @@ export function TerminalPanel({
                           {t.kind === "agent_bg" && (
                             <button
                               type="button"
-                              title="Stop background task"
+                              title={tr("Stop background task")}
                               onClick={() => void killOrDelete(t.terminal_id)}
                               className="rounded p-0.5 text-ink-muted opacity-0 hover:bg-surface hover:text-bad group-hover:opacity-100"
                             >
@@ -976,10 +977,10 @@ export function TerminalPanel({
                   <button
                     type="button"
                     onClick={() => void clearFinished()}
-                    title="Clear all finished commands"
+                    title={tr("Clear all finished commands")}
                     className="rounded px-1.5 py-0.5 text-[10px] text-ink-muted hover:bg-surface-hover hover:text-bad"
                   >
-                    Clear
+                    {tr("Clear")}
                   </button>
                 </div>
 
@@ -1013,7 +1014,7 @@ export function TerminalPanel({
                           </button>
                           <button
                             type="button"
-                            title="Dismiss"
+                            title={tr("Dismiss")}
                             onClick={() => void killOrDelete(t.terminal_id)}
                             className="ml-1 rounded p-0.5 text-ink-muted opacity-0 hover:bg-surface hover:text-bad group-hover:opacity-100"
                           >

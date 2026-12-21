@@ -45,6 +45,7 @@ import {
   type AppearanceConfig,
 } from "./theme/presets";
 import { NanoTaskWSClient } from "./transport/wsClient";
+import { t } from "./i18n";
 
 const STORAGE_TOKEN_KEY = "nanotask_v2_token";
 const STORAGE_LAYOUT_KEY = "nanotask_v2_layout_mode";
@@ -635,7 +636,7 @@ export function App() {
               />
             ) : (
               <div className="text-sm text-ink-muted">
-                Start or select a run to inspect its Context & Prompt Cache meter.
+                {t("Start or select a run to inspect its Context & Prompt Cache meter.")}
               </div>
             )}
           </div>
@@ -663,7 +664,7 @@ export function App() {
       <div className="mb-3 flex items-center justify-between px-1">
         <span className="flex items-center gap-2 text-base font-semibold tracking-tight">
           <Sparkles className="h-4 w-4 text-accent" />
-          NanoTask V2
+          {t("NanoTask V2")}
         </span>
         <div className="flex items-center gap-1.5">
           <span
@@ -696,7 +697,7 @@ export function App() {
               : "text-ink-muted hover:text-ink"
           }`}
         >
-          <FolderTree className="h-3.5 w-3.5" /> Files
+          <FolderTree className="h-3.5 w-3.5" /> {t("Files")}
         </button>
         <button
           type="button"
@@ -707,7 +708,7 @@ export function App() {
               : "text-ink-muted hover:text-ink"
           }`}
         >
-          <Layers className="h-3.5 w-3.5" /> Sessions ({threadList.length})
+          <Layers className="h-3.5 w-3.5" /> {t("Sessions")} ({threadList.length})
         </button>
       </div>
 
@@ -754,18 +755,18 @@ export function App() {
 
           <div className="mt-4 flex items-center justify-between px-2">
             <span className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
-              Sessions ({threadList.length})
+              {t("Sessions")} ({threadList.length})
             </span>
             <button
               type="button"
-              title="New Session"
+              title={t("New Session")}
               onClick={() => {
                 send("cmd.thread.create", { host_id: snapshot.active_host_id });
                 setMobileLeftDrawer(false);
               }}
               className="inline-flex items-center gap-1 rounded-lg bg-surface px-2.5 py-1 text-xs font-medium text-ink hover:bg-surface-hover"
             >
-              <MessageSquarePlus className="h-3.5 w-3.5" /> New
+              <MessageSquarePlus className="h-3.5 w-3.5" /> {t("New")}
             </button>
           </div>
 
@@ -775,7 +776,7 @@ export function App() {
               <input
                 value={sessionFilter}
                 onChange={(e) => setSessionFilter(e.target.value)}
-                placeholder="Filter sessions..."
+                placeholder={t("Filter sessions...")}
                 className="w-full rounded-lg border border-line bg-canvas py-1.5 pl-7 pr-2 text-xs text-ink placeholder-ink-muted focus:border-accent focus:outline-none"
               />
             </div>
@@ -852,7 +853,7 @@ export function App() {
                         <div className="ml-1 flex items-center gap-0.5 opacity-0 group-hover:opacity-100">
                           <button
                             type="button"
-                            title="Rename session"
+                            title={t("Rename session")}
                             onClick={() => {
                               setRenamingThreadId(th.thread_id);
                               setRenameDraft(th.title || "");
@@ -863,7 +864,7 @@ export function App() {
                           </button>
                           <button
                             type="button"
-                            title="Delete session"
+                            title={t("Delete session")}
                             onClick={() => send("cmd.thread.delete", { thread_id: th.thread_id })}
                             className="rounded-md p-1 text-ink-muted hover:bg-surface hover:text-bad"
                           >
@@ -933,8 +934,8 @@ export function App() {
           <div
             role="separator"
             aria-orientation="vertical"
-            aria-label="Resize left sidebar"
-            title="Drag to resize sidebar (double-click to reset)"
+            aria-label={t("Resize left sidebar")}
+            title={t("Drag to resize sidebar (double-click to reset)")}
             onPointerDown={(e) => startResize("left", e)}
             onDoubleClick={() => setPaneWidths((p) => ({ ...p, left: DEFAULT_LEFT_WIDTH }))}
             className={`hidden w-1.5 shrink-0 cursor-col-resize transition-colors md:block ${
@@ -963,7 +964,7 @@ export function App() {
           <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
-              title="Open sidebar"
+              title={t("Open sidebar")}
               onClick={() => setMobileLeftDrawer(true)}
               className="rounded-lg p-1.5 text-ink-secondary hover:bg-surface-hover hover:text-ink md:hidden"
             >
@@ -983,7 +984,7 @@ export function App() {
             </button>
             <button
               type="button"
-              title="Browse workspace & manage devices (AI can reach all devices in any session)"
+              title={t("Browse workspace & manage devices (AI can reach all devices in any session)")}
               onClick={() => {
                 setLeftOpen(true);
                 setSidebarTab("sessions");
@@ -1011,7 +1012,7 @@ export function App() {
                       : "text-ink-secondary hover:bg-surface-hover hover:text-ink"
                   }`}
                 >
-                  {tab}
+                  {t(tab)}
                   {tab === "mission" && missionBadge && (
                     <span
                       className={`inline-flex h-4 min-w-4 items-center justify-center rounded-full px-1.5 font-mono text-[10px] ${
@@ -1036,7 +1037,7 @@ export function App() {
 
             <button
               type="button"
-              title="Toggle bottom docked Terminal (Ctrl+`)"
+              title={t("Toggle bottom docked Terminal (Ctrl+`)")}
               onClick={toggleBottomTerminal}
               className={`ml-1 inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-medium transition ${
                 bottomTerminalOpen
@@ -1045,7 +1046,7 @@ export function App() {
               }`}
             >
               <TerminalIcon className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Terminal</span>
+              <span className="hidden sm:inline">{t("Terminal")}</span>
               {runningTerminalsCount > 0 && (
                 <span className="ml-0.5 inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-ok/20 px-1 font-mono text-[10px] text-ok">
                   {runningTerminalsCount}
@@ -1061,11 +1062,11 @@ export function App() {
             >
               {layoutMode === "ide" ? (
                 <>
-                  <MessageSquare className="h-3.5 w-3.5" /> Chat Focus
+                  <MessageSquare className="h-3.5 w-3.5" /> {t("Chat Focus")}
                 </>
               ) : (
                 <>
-                  <Columns3 className="h-3.5 w-3.5" /> IDE Split
+                  <Columns3 className="h-3.5 w-3.5" /> {t("IDE Split")}
                 </>
               )}
             </button>
@@ -1074,7 +1075,7 @@ export function App() {
               <button
                 type="button"
                 disabled={reloadingSelf}
-                title="Hot-reload NanoTask via watchdog supervisor (auto-rolls back on boot failure)"
+                title={t("Hot-reload NanoTask via watchdog supervisor (auto-rolls back on boot failure)")}
                 onClick={async () => {
                   setReloadingSelf(true);
                   try {
@@ -1112,7 +1113,7 @@ export function App() {
               className="inline-flex items-center gap-1.5 rounded-lg border border-line px-2.5 py-1 text-xs font-medium text-ink-secondary hover:bg-surface-hover hover:text-ink sm:text-sm"
             >
               <Settings className="h-4 w-4" />
-              <span className="hidden sm:inline">Settings</span>
+              <span className="hidden sm:inline">{t("Settings")}</span>
             </button>
           </div>
         </header>
@@ -1177,8 +1178,8 @@ export function App() {
                   <div
                     role="separator"
                     aria-orientation="horizontal"
-                    aria-label="Resize bottom terminal"
-                    title="Drag up/down to resize terminal (double-click to reset)"
+                    aria-label={t("Resize bottom terminal")}
+                    title={t("Drag up/down to resize terminal (double-click to reset)")}
                     onPointerDown={(e) => {
                       e.preventDefault();
                       setBottomTerminalMax(false);
@@ -1233,8 +1234,8 @@ export function App() {
               <div
                 role="separator"
                 aria-orientation="vertical"
-                aria-label="Resize AI chat panel"
-                title="Drag to resize AI chat width (double-click to reset)"
+                aria-label={t("Resize AI chat panel")}
+                title={t("Drag to resize AI chat width (double-click to reset)")}
                 onPointerDown={(e) => startResize("chat", e)}
                 onDoubleClick={() => setPaneWidths((p) => ({ ...p, chat: DEFAULT_CHAT_WIDTH }))}
                 className={`w-1.5 shrink-0 cursor-col-resize border-l border-line transition-colors ${
@@ -1248,7 +1249,7 @@ export function App() {
                 <div className="flex shrink-0 items-center justify-between border-b border-line bg-surface/60 px-4 py-2 text-xs">
                   <span className="flex items-center gap-1.5 font-semibold text-ink">
                     <MessageSquare className="h-3.5 w-3.5 text-accent" />
-                    AI Agent Chat
+                    {t("AI Agent Chat")}
                   </span>
                   {activeRun && (
                     <span className="font-mono text-[11px] text-ink-muted">

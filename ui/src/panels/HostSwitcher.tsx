@@ -14,6 +14,7 @@ import {
   X,
 } from "lucide-react";
 import type { HostView } from "../generated/protocol";
+import { t } from "../i18n";
 
 export interface UpsertSSHHostPayload {
   id?: string;
@@ -105,7 +106,7 @@ export function HostSwitcher({
             Devices &amp; Workspaces
           </div>
           <div className="text-[10px] text-ink-muted">
-            AI can use all devices in any session
+            {t("AI can use all devices in any session")}
           </div>
         </div>
         <button
@@ -114,7 +115,7 @@ export function HostSwitcher({
             setEditingHost(null);
             setAddingSSH((v) => !v);
           }}
-          title="Add SSH remote host"
+          title={t("Add SSH remote host")}
           className="inline-flex items-center gap-1 rounded-md bg-surface px-2 py-0.5 text-[11px] font-medium text-ink-secondary hover:bg-surface-hover hover:text-ink"
         >
           {addingSSH ? <X className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
@@ -124,44 +125,44 @@ export function HostSwitcher({
 
       {addingSSH && (
         <div className="space-y-2 rounded-xl border border-line-strong bg-surface p-2.5 text-xs">
-          <div className="font-semibold text-ink">Add SSH Remote</div>
+          <div className="font-semibold text-ink">{t("Add SSH Remote")}</div>
           <input
             value={newHost}
             onChange={(e) => setNewHost(e.target.value)}
-            placeholder="user@192.0.2.10 or ~/.ssh/config alias"
+            placeholder={t("user@192.0.2.10 or ~/.ssh/config alias")}
             className="w-full rounded-lg border border-line-strong bg-canvas px-2.5 py-1.5 font-mono text-xs text-ink placeholder-ink-muted focus:border-accent focus:outline-none"
           />
           <div className="grid grid-cols-3 gap-1.5">
             <input
               value={newId}
               onChange={(e) => setNewId(e.target.value)}
-              placeholder="Alias (optional)"
+              placeholder={t("Alias (optional)")}
               className="col-span-2 rounded-lg border border-line bg-canvas px-2 py-1 font-mono text-[11px] text-ink placeholder-ink-muted focus:border-accent focus:outline-none"
             />
             <input
               value={newPort}
               onChange={(e) => setNewPort(e.target.value)}
-              placeholder="Port 22"
+              placeholder={t("Port 22")}
               className="rounded-lg border border-line bg-canvas px-2 py-1 font-mono text-[11px] text-ink placeholder-ink-muted focus:border-accent focus:outline-none"
             />
           </div>
           <input
             value={newWorkspace}
             onChange={(e) => setNewWorkspace(e.target.value)}
-            placeholder="Remote dir (/ auto-detects $HOME)"
+            placeholder={t("Remote dir (/ auto-detects $HOME)")}
             className="w-full rounded-lg border border-line bg-canvas px-2 py-1 font-mono text-[11px] text-ink placeholder-ink-muted focus:border-accent focus:outline-none"
           />
           <input
             type="password"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
-            placeholder="Password (blank = passwordless / SSH key)"
+            placeholder={t("Password (blank = passwordless / SSH key)")}
             className="w-full rounded-lg border border-line bg-canvas px-2 py-1 text-[11px] text-ink placeholder-ink-muted focus:border-accent focus:outline-none"
           />
           <input
             value={newIdentity}
             onChange={(e) => setNewIdentity(e.target.value)}
-            placeholder="Identity file (optional, e.g. ~/.ssh/id_ed25519)"
+            placeholder={t("Identity file (optional, e.g. ~/.ssh/id_ed25519)")}
             className="w-full rounded-lg border border-line bg-canvas px-2 py-1 font-mono text-[11px] text-ink placeholder-ink-muted focus:border-accent focus:outline-none"
           />
           <div className="flex justify-end gap-1.5 pt-0.5">
@@ -170,7 +171,7 @@ export function HostSwitcher({
               onClick={() => setAddingSSH(false)}
               className="rounded-md px-2 py-1 text-ink-muted hover:bg-surface-hover"
             >
-              Cancel
+              {t("Cancel")}
             </button>
             <button
               type="button"
@@ -212,7 +213,7 @@ export function HostSwitcher({
                   <div className="flex items-center gap-1 truncate font-medium">
                     <span className="truncate">{h.id}</span>
                     {isSSH && h.has_password && (
-                      <span title="Password configured">
+                      <span title={t("Password configured")}>
                         <KeyRound className="h-3 w-3 shrink-0 text-warn" />
                       </span>
                     )}
@@ -229,7 +230,7 @@ export function HostSwitcher({
                 {isSSH && (
                   <button
                     type="button"
-                    title="Connect / Test SSH & detect remote home"
+                    title={t("Connect / Test SSH & detect remote home")}
                     onClick={() => onTestHost(h.id)}
                     className="rounded-md p-1 text-ink-muted hover:bg-surface hover:text-ok"
                   >
@@ -247,7 +248,7 @@ export function HostSwitcher({
                 {isSSH && (
                   <button
                     type="button"
-                    title="Delete SSH remote"
+                    title={t("Delete SSH remote")}
                     onClick={() => onDeleteHost(h.id)}
                     className="rounded-md p-1 text-ink-muted opacity-0 hover:bg-surface hover:text-bad group-hover:opacity-100"
                   >
@@ -276,13 +277,13 @@ export function HostSwitcher({
                       <input
                         value={editHostAddr}
                         onChange={(e) => setEditHostAddr(e.target.value)}
-                        placeholder="user@host or alias"
+                        placeholder={t("user@host or alias")}
                         className="col-span-2 rounded-lg border border-line bg-canvas px-2 py-1 font-mono text-[11px] text-ink focus:border-accent focus:outline-none"
                       />
                       <input
                         value={editPort}
                         onChange={(e) => setEditPort(e.target.value)}
-                        placeholder="Port 22"
+                        placeholder={t("Port 22")}
                         className="rounded-lg border border-line bg-canvas px-2 py-1 font-mono text-[11px] text-ink focus:border-accent focus:outline-none"
                       />
                     </div>
@@ -307,13 +308,13 @@ export function HostSwitcher({
                           checked={clearPassword}
                           onChange={(e) => setClearPassword(e.target.checked)}
                         />
-                        Clear saved password (use key / passwordless)
+                        {t("Clear saved password (use key / passwordless)")}
                       </label>
                     )}
                     <input
                       value={editIdentity}
                       onChange={(e) => setEditIdentity(e.target.value)}
-                      placeholder="Identity file (optional)"
+                      placeholder={t("Identity file (optional)")}
                       className="w-full rounded-lg border border-line bg-canvas px-2 py-1 font-mono text-[11px] text-ink placeholder-ink-muted focus:border-accent focus:outline-none"
                     />
                   </>
@@ -331,7 +332,7 @@ export function HostSwitcher({
                     onClick={() => onBrowseWorkspace(h.id, pathDraft)}
                     className="inline-flex items-center gap-1 rounded-md bg-surface-hover px-2.5 py-1 text-xs text-ink hover:opacity-90"
                   >
-                    <FolderOpen className="h-3.5 w-3.5" /> Browse
+                    <FolderOpen className="h-3.5 w-3.5" /> {t("Browse")}
                   </button>
                   <div className="ml-auto flex gap-1">
                     <button
@@ -339,7 +340,7 @@ export function HostSwitcher({
                       onClick={() => setEditingHost(null)}
                       className="rounded-md px-2 py-1 text-xs text-ink-muted hover:bg-surface-hover"
                     >
-                      Cancel
+                      {t("Cancel")}
                     </button>
                     <button
                       type="button"

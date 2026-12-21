@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { ProviderSettingsView, ReasoningEffort } from "../generated/protocol";
+import { t } from "../i18n";
 
 const efforts: ReasoningEffort[] = ["off", "minimal", "low", "medium", "high", "xhigh"];
 const windows = [32000, 64000, 128000, 200000, 256000, 512000, 1000000];
@@ -8,7 +9,7 @@ const chip = "rounded-md border border-line bg-surface px-2 py-1 text-xs text-in
 const input = "min-w-0 flex-1 rounded-md border border-line bg-canvas px-2 py-1 text-ink focus:border-accent focus:outline-none";
 
 export function ContextWindowPresets({ value, onSelect }: { value: number; onSelect: (tokens: number) => void }) {
-  return <div className="flex flex-wrap gap-1" role="group" aria-label="Context window presets">
+  return <div className="flex flex-wrap gap-1" role="group" aria-label={t("Context window presets")}>
     {windows.map((n) => <button key={n} type="button" className={chip} aria-pressed={value === n} onClick={() => onSelect(n)}>{compact(n)}</button>)}
   </div>;
 }
@@ -63,22 +64,22 @@ export function QuickModelBar({ provider, windowTokens, occupancy, placement, on
       className={`absolute left-0 z-40 w-72 max-w-[80vw] space-y-2 rounded-lg border border-line bg-surface p-3 text-xs shadow-lg ${placement === "above" ? "bottom-full mb-1" : "top-full mt-1"}`}>
       {open === "model" ? <>
         <div className="flex gap-1">
-          <input aria-label="Search or enter model" autoFocus className={input} value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => {
+          <input aria-label={t("Search or enter model")} autoFocus className={input} value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => {
             if (e.key === "Enter") { e.preventDefault(); selectModel(models.length === 1 ? models[0] : query); }
           }} />
-          <button type="button" className={chip} onClick={() => onProvider({ refresh_models: true })}>Refresh models</button>
+          <button type="button" className={chip} onClick={() => onProvider({ refresh_models: true })}>{t("Refresh models")}</button>
         </div>
         {models.length ? <div className="max-h-40 space-y-1 overflow-y-auto">
           {models.map((m) => <button key={m} type="button" className={`${chip} block w-full truncate text-left font-mono`} aria-pressed={m === provider.model} onClick={() => selectModel(m)}>{m}</button>)}
-        </div> : <p className="text-ink-muted">Enter a model ID and press Enter.</p>}
+        </div> : <p className="text-ink-muted">{t("Enter a model ID and press Enter.")}</p>}
         <div className="space-y-1 border-t border-line pt-2">
-          <div className="font-medium text-ink-secondary">Reasoning Effort</div>
+          <div className="font-medium text-ink-secondary">{t("Reasoning Effort")}</div>
           <div className="flex flex-wrap gap-1">
             {efforts.map((effort) => <button key={effort} type="button" className={chip} aria-pressed={provider.reasoning_effort === effort} onClick={() => onProvider({ reasoning_effort: effort })}>{effort}</button>)}
           </div>
         </div>
-        <div className="space-y-1 border-t border-line pt-2" role="group" aria-label="API Surface">
-          <div className="font-medium text-ink-secondary">API Surface</div>
+        <div className="space-y-1 border-t border-line pt-2" role="group" aria-label={t("API Surface")}>
+          <div className="font-medium text-ink-secondary">{t("API Surface")}</div>
           <div className="flex gap-1">
             {(["responses", "chat"] as const).map((surface) => <button key={surface} type="button" className={chip} aria-pressed={provider.api_surface === surface} onClick={() => onProvider({ api_surface: surface })}>{surface}</button>)}
           </div>
@@ -86,10 +87,10 @@ export function QuickModelBar({ provider, windowTokens, occupancy, placement, on
       </> : <>
         <ContextWindowPresets value={windowTokens} onSelect={selectWindow} />
         <div className="flex gap-1">
-          <input aria-label="Custom context tokens" autoFocus className={input} type="number" min={4000} step={1} value={custom} onChange={(e) => setCustom(e.target.value)} onKeyDown={(e) => {
+          <input aria-label={t("Custom context tokens")} autoFocus className={input} type="number" min={4000} step={1} value={custom} onChange={(e) => setCustom(e.target.value)} onKeyDown={(e) => {
             if (e.key === "Enter" && validWindow) { e.preventDefault(); selectWindow(Number(custom)); }
           }} />
-          <button type="button" className={chip} disabled={!validWindow} onClick={() => selectWindow(Number(custom))}>Set tokens</button>
+          <button type="button" className={chip} disabled={!validWindow} onClick={() => selectWindow(Number(custom))}>{t("Set tokens")}</button>
         </div>
       </>}
     </div>}

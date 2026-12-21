@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ChevronRight, Folder, X } from "lucide-react";
+import { t } from "../i18n";
 
 interface Shortcut {
   label: string;
@@ -129,26 +130,26 @@ export function WorkspacePickerModal({ hostId, initialPath, token, onClose, onCo
       <div className="flex max-h-[85dvh] flex-col text-sm">
         <header className="flex items-center justify-between border-b border-line px-4 py-3">
           <div>
-            <h2 id="workspace-picker-title" className="text-base font-semibold">Choose Workspace Folder</h2>
+            <h2 id="workspace-picker-title" className="text-base font-semibold">{t("Choose Workspace Folder")}</h2>
             <p className="text-xs text-ink-muted">{hostId}</p>
           </div>
-          <button type="button" aria-label="Close workspace picker" className={navButton} onClick={onClose}>
+          <button type="button" aria-label={t("Close workspace picker")} className={navButton} onClick={onClose}>
             <X className="h-4 w-4" />
           </button>
         </header>
         <div className="min-h-0 space-y-3 overflow-y-auto p-4">
-          <section aria-label="Recent Workspaces">
-            <h3 className="mb-1 text-xs font-semibold text-ink-muted">Recent Workspaces</h3>
+          <section aria-label={t("Recent Workspaces")}>
+            <h3 className="mb-1 text-xs font-semibold text-ink-muted">{t("Recent Workspaces")}</h3>
             {recentPaths.length ? (
               <div className="flex flex-wrap gap-1">
                 {recentPaths.map((path) => (
                   <button key={path} type="button" title={path} className={`${navButton} max-w-full truncate font-mono`} onClick={() => navigate(path)}>{path}</button>
                 ))}
               </div>
-            ) : <p className="text-xs text-ink-muted">No recent workspaces on this host.</p>}
+            ) : <p className="text-xs text-ink-muted">{t("No recent workspaces on this host.")}</p>}
           </section>
-          <section aria-label="Drives / Quick Access">
-            <h3 className="mb-1 text-xs font-semibold text-ink-muted">Drives / Quick Access</h3>
+          <section aria-label={t("Drives / Quick Access")}>
+            <h3 className="mb-1 text-xs font-semibold text-ink-muted">{t("Drives / Quick Access")}</h3>
             <div className="flex flex-wrap gap-1">
               {listing?.roots.map((root) => (
                 <button key={root} type="button" className={navButton} onClick={() => navigate(root)}>{root}</button>
@@ -158,7 +159,7 @@ export function WorkspacePickerModal({ hostId, initialPath, token, onClose, onCo
               ))}
             </div>
           </section>
-          <nav aria-label="Workspace breadcrumbs" className="flex items-center overflow-x-auto whitespace-nowrap font-mono text-xs">
+          <nav aria-label={t("Workspace breadcrumbs")} className="flex items-center overflow-x-auto whitespace-nowrap font-mono text-xs">
             {breadcrumbs(listing?.current ?? "").map(({ label, path }, index, all) => (
               <div key={path} className="flex items-center">
                 {index > 0 && <ChevronRight aria-hidden="true" className="h-3 w-3 text-ink-muted" />}
@@ -170,20 +171,20 @@ export function WorkspacePickerModal({ hostId, initialPath, token, onClose, onCo
             event.preventDefault();
             navigate(pathDraft);
           }}>
-            <input autoFocus aria-label="Folder path" className={`${inputClass} flex-1 font-mono`} value={pathDraft} onChange={(event) => setPathDraft(event.target.value)} />
+            <input autoFocus aria-label={t("Folder path")} className={`${inputClass} flex-1 font-mono`} value={pathDraft} onChange={(event) => setPathDraft(event.target.value)} />
             <button type="submit" className={navButton}>Go</button>
           </form>
           <div className="flex flex-wrap items-center gap-2">
-            <input type="search" aria-label="Filter folders" placeholder="Filter folders…" className={`${inputClass} flex-1`} value={filter} onChange={(event) => setFilter(event.target.value)} />
+            <input type="search" aria-label={t("Filter folders")} placeholder={t("Filter folders…")} className={`${inputClass} flex-1`} value={filter} onChange={(event) => setFilter(event.target.value)} />
             <label className="flex items-center gap-1.5 text-xs text-ink-secondary">
               <input type="checkbox" checked={request.showHidden} onChange={(event) => navigate(listing?.current ?? request.path, event.target.checked, false)} />
-              Show hidden
+              {t("Show hidden")}
             </label>
           </div>
           <div aria-busy={loading} className="min-h-24 rounded-lg border border-line bg-canvas p-1">
             {error ? <p role="alert" className="break-words p-2 text-bad">{error}</p>
-              : loading ? <p role="status" className="p-2 text-ink-muted">Loading folders…</p>
-              : visibleEntries.length === 0 ? <p className="p-2 text-ink-muted">No matching folders.</p>
+              : loading ? <p role="status" className="p-2 text-ink-muted">{t("Loading folders…")}</p>
+              : visibleEntries.length === 0 ? <p className="p-2 text-ink-muted">{t("No matching folders.")}</p>
               : visibleEntries.map((entry) => (
                 <button key={entry.path} type="button" title={entry.path} onClick={() => navigate(entry.path)} className={`${navButton} flex w-full items-center gap-2`}>
                   <Folder aria-hidden="true" className="h-4 w-4 shrink-0 text-accent" />
@@ -194,7 +195,7 @@ export function WorkspacePickerModal({ hostId, initialPath, token, onClose, onCo
           </div>
         </div>
         <footer className="flex justify-end gap-2 border-t border-line px-4 py-3">
-          <button type="button" className={navButton} onClick={onClose}>Cancel</button>
+          <button type="button" className={navButton} onClick={onClose}>{t("Cancel")}</button>
           <button
             type="button"
             className="rounded-lg bg-accent px-3 py-1.5 font-medium text-accent-ink hover:bg-accent-hover disabled:opacity-50"
@@ -210,7 +211,7 @@ export function WorkspacePickerModal({ hostId, initialPath, token, onClose, onCo
               onConfirm(path);
             }}
           >
-            Open Current Folder
+            {t("Open Current Folder")}
           </button>
         </footer>
       </div>

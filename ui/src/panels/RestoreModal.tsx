@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { AlertTriangle, FileDiff, GitFork, RotateCcw, X } from "lucide-react";
+import { t } from "../i18n";
 
 export type RestoreMode = "files_and_chat" | "files_only" | "fork_and_files";
 
@@ -103,7 +104,7 @@ export function RestoreModal({
         <div className="flex items-center justify-between border-b border-line pb-3">
           <span className="flex items-center gap-2 text-base font-semibold text-ink">
             <RotateCcw className="h-4 w-4 text-accent" />
-            Restore Checkpoint
+            {t("Restore Checkpoint")}
           </span>
           <button
             type="button"
@@ -117,7 +118,7 @@ export function RestoreModal({
         <div className="mt-4 space-y-4 text-sm">
           <div className="rounded-xl border border-line bg-canvas p-3">
             <div className="mb-1 flex items-center justify-between text-xs text-ink-muted">
-              <span>Target Checkpoint (before this prompt)</span>
+              <span>{t("Target Checkpoint (before this prompt)")}</span>
               {backend && (
                 <span className="rounded bg-codebg px-2 py-0.5 font-mono text-[11px] text-accent">
                   {backend === "git" ? "Git Shadow Index" : "Non-Git CAS Snapshot"}
@@ -133,17 +134,17 @@ export function RestoreModal({
                 <FileDiff className="h-3.5 w-3.5" /> Workspace File Impact ({files.length})
               </span>
               <span className="font-normal normal-case text-ink-muted">
-                Auto safety snapshot taken before restore (Undoable)
+                {t("Auto safety snapshot taken before restore (Undoable)")}
               </span>
             </div>
 
             {loading ? (
               <div className="rounded-xl border border-line bg-codebg p-4 text-xs text-ink-muted">
-                Computing exact file diff...
+                {t("Computing exact file diff...")}
               </div>
             ) : files.length === 0 ? (
               <div className="rounded-xl border border-line bg-codebg p-4 text-xs text-ink-muted">
-                Workspace files already match this checkpoint (0 file changes needed).
+                {t("Workspace files already match this checkpoint (0 file changes needed).")}
               </div>
             ) : (
               <div className="max-h-44 space-y-1 overflow-y-auto rounded-xl border border-line bg-codebg p-2.5 font-mono text-xs">
@@ -181,7 +182,7 @@ export function RestoreModal({
 
           <div className="space-y-2">
             <div className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
-              Restore Mode
+              {t("Restore Mode")}
             </div>
             {(
               [
@@ -241,7 +242,7 @@ export function RestoreModal({
             onClick={onClose}
             className="rounded-lg border border-line-strong px-4 py-2 text-sm text-ink-secondary hover:bg-surface-hover"
           >
-            Cancel
+            {t("Cancel")}
           </button>
           <button
             type="button"

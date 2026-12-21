@@ -6,6 +6,7 @@ import {
 } from "lucide-react";
 import { ensureLanguageLoaded, highlightCodeSync } from "../theme/highlighter";
 import { basename, describeTool, fileLanguage, type DiffLine, type TerminalResult, type ToolDisplay } from "./toolDisplay";
+import { t } from "../i18n";
 
 interface Props {
   toolName: string;
@@ -81,8 +82,8 @@ function TerminalBody({ terminal, output, host }: { terminal: TerminalResult; ou
   return (
     <div className="overflow-hidden rounded-lg border border-line bg-codebg font-mono">
       <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface px-3 py-2 text-xs text-ink-muted">
-        {terminal.cwd && <span className="break-all">cwd: {terminal.cwd}</span>}
-        {host && <span className="break-all">host: {host}</span>}
+        {terminal.cwd && <span className="break-all">{t("cwd: {path}", { path: terminal.cwd })}</span>}
+        {host && <span className="break-all">{t("host: {name}", { name: host })}</span>}
         {terminal.command && <CopyButton label="Copy command" text={terminal.command} />}
         {output && <CopyButton label="Copy output" text={terminal.sections.map(({ text }) => text).join("\n") || output} />}
       </div>
@@ -93,7 +94,7 @@ function TerminalBody({ terminal, output, host }: { terminal: TerminalResult; ou
           <pre className="nt-code max-h-72 overflow-auto whitespace-pre-wrap break-words text-ink-secondary">{text || "(empty)"}</pre>
         </div>
       ))}
-      {!terminal.sections.length && <div className="px-3 py-2 text-xs text-ink-muted">No captured output</div>}
+      {!terminal.sections.length && <div className="px-3 py-2 text-xs text-ink-muted">{t("No captured output")}</div>}
     </div>
   );
 }
@@ -105,7 +106,7 @@ function DiffBody({ diff }: { diff: DiffLine[] }) {
         {diff.map(({ kind, text }, i) => <span key={i} className={`block px-3 ${DIFF_TONES[kind]}`}>{text || " "}</span>)}
       </code>
     </pre>
-  ) : <p className="text-xs text-ink-muted">No line changes</p>;
+  ) : <p className="text-xs text-ink-muted">{t("No line changes")}</p>;
 }
 
 function RawDetails({ args, output, isError }: { args: string; output?: string; isError: boolean }) {
@@ -161,7 +162,7 @@ export function ToolCallCard({ toolName, argumentsObj, output, preview, duration
           <span className="flex min-w-0 flex-1 flex-col gap-1">
             <span className="flex min-w-0 items-center gap-2">
               <span title={path || display.title} className={`truncate font-semibold text-ink ${display.kind === "terminal" ? "font-mono" : ""}`}>{display.title}</span>
-              {isError ? <AlertCircle aria-label="Failed" className="h-3.5 w-3.5 shrink-0 text-bad" /> : <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-ok" />}
+              {isError ? <AlertCircle aria-label={t("Failed")} className="h-3.5 w-3.5 shrink-0 text-bad" /> : <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0 text-ok" />}
             </span>
             <span className="flex flex-wrap items-center gap-1.5 font-mono text-[11px] text-ink-muted">
               {display.badges.map(({ text, tone }, i) => <span key={i} title={text} className={`max-w-full truncate rounded border border-line px-1.5 ${tone ? BADGE_TONES[tone] : "bg-codebg"}`}>{text}</span>)}
@@ -188,7 +189,7 @@ export function ToolCallCard({ toolName, argumentsObj, output, preview, duration
           {display.terminal && <TerminalBody terminal={display.terminal} output={fullOutput} host={display.host} />}
           {display.rows && <>
             <ul className="max-h-72 divide-y divide-line overflow-auto rounded-lg border border-line bg-codebg font-mono text-xs">
-              {display.rows.length ? display.rows.map(({ label, detail }, i) => <li key={i} className="break-words px-3 py-1.5 text-ink"><span className="font-medium text-accent">{label}</span>{detail !== undefined && <span className="ml-3 whitespace-pre-wrap text-ink-secondary">{detail}</span>}</li>) : <li className="px-3 py-1.5 text-ink-muted">No results</li>}
+              {display.rows.length ? display.rows.map(({ label, detail }, i) => <li key={i} className="break-words px-3 py-1.5 text-ink"><span className="font-medium text-accent">{label}</span>{detail !== undefined && <span className="ml-3 whitespace-pre-wrap text-ink-secondary">{detail}</span>}</li>) : <li className="px-3 py-1.5 text-ink-muted">{t("No results")}</li>}
             </ul>
             {display.note && <p className="text-xs text-ink-muted">{display.note}</p>}
           </>}

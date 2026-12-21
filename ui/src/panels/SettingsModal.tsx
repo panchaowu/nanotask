@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { LOCALES, getLocale, setLocale, t } from "../i18n";
 import { ContextWindowPresets } from "./QuickModelBar";
 import {
   BookOpen,
@@ -78,6 +79,7 @@ export function SettingsModal({
   onToggleSkill,
   onUpdatePolicy,
 }: Props) {
+  const locale = getLocale();
   const [tab, setTab] = useState<SettingsTab>("provider");
   const p = settings.provider;
 
@@ -161,11 +163,11 @@ export function SettingsModal({
   };
 
   const tabs: { id: SettingsTab; label: string; icon: React.ReactNode }[] = [
-    { id: "provider", label: "Provider", icon: <Settings className="h-3.5 w-3.5" /> },
+    { id: "provider", label: t("Provider"), icon: <Settings className="h-3.5 w-3.5" /> },
     { id: "mcp", label: `MCP (${settings.mcp_servers.length})`, icon: <Plug className="h-3.5 w-3.5" /> },
-    { id: "skills", label: `Skills (${settings.skills.length})`, icon: <BookOpen className="h-3.5 w-3.5" /> },
-    { id: "policy", label: "Policy", icon: <Shield className="h-3.5 w-3.5" /> },
-    { id: "appearance", label: "Appearance & Theme", icon: <Palette className="h-3.5 w-3.5" /> },
+    { id: "skills", label: `${t("Skills")} (${settings.skills.length})`, icon: <BookOpen className="h-3.5 w-3.5" /> },
+    { id: "policy", label: t("Policy"), icon: <Shield className="h-3.5 w-3.5" /> },
+    { id: "appearance", label: t("Appearance & Theme"), icon: <Palette className="h-3.5 w-3.5" /> },
   ];
 
   return (
@@ -174,7 +176,7 @@ export function SettingsModal({
         <div className="flex items-center justify-between border-b border-line pb-3">
           <div className="flex items-center gap-2">
             <Settings className="h-4 w-4 text-accent" />
-            <span className="text-base font-semibold text-ink">Provider & Harness Settings</span>
+            <span className="text-base font-semibold text-ink">{t("Provider & Harness Settings")}</span>
           </div>
           <button
             type="button"
@@ -207,12 +209,12 @@ export function SettingsModal({
           <>
             <div className="mt-4 space-y-4 text-sm">
               <div className="space-y-1.5">
-                <label className="font-medium text-ink-secondary">OpenAI-Compatible Base URL</label>
+                <label className="font-medium text-ink-secondary">{t("OpenAI-Compatible Base URL")}</label>
                 <div className="flex gap-2">
                   <input
                     value={baseUrl}
                     onChange={(e) => setBaseUrl(e.target.value)}
-                    placeholder="http://127.0.0.1:8765/v1"
+                    placeholder={t("http://127.0.0.1:8765/v1")}
                     className="flex-1 rounded-lg border border-line-strong bg-canvas px-3 py-2 font-mono text-sm text-ink focus:border-accent focus:outline-none"
                   />
                   <button
@@ -227,7 +229,7 @@ export function SettingsModal({
                     className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong bg-surface-hover px-3 py-2 text-sm font-medium text-ink hover:opacity-90"
                   >
                     <RefreshCw className="h-3.5 w-3.5" />
-                    Test / Models
+                    {t("Test / Models")}
                   </button>
                 </div>
                 <div className="flex items-center gap-1.5 pt-0.5 text-xs">
@@ -246,7 +248,7 @@ export function SettingsModal({
               </div>
 
               <div className="space-y-1.5">
-                <label className="font-medium text-ink-secondary">Model</label>
+                <label className="font-medium text-ink-secondary">{t("Model")}</label>
                 {p.available_models.length > 0 ? (
                   <select
                     value={model}
@@ -270,56 +272,56 @@ export function SettingsModal({
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <div className="space-y-1.5">
-                  <label className="font-medium text-ink-secondary">API Surface</label>
+                  <label className="font-medium text-ink-secondary">{t("API Surface")}</label>
                   <select
                     value={apiSurface}
                     onChange={(e) => setApiSurface(e.target.value as ApiSurface)}
                     className="w-full rounded-lg border border-line-strong bg-canvas px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
                   >
-                    <option value="responses">Responses API (/responses)</option>
-                    <option value="chat">Chat Completions (/chat/completions)</option>
+                    <option value="responses">{t("Responses API (/responses)")}</option>
+                    <option value="chat">{t("Chat Completions (/chat/completions)")}</option>
                   </select>
                 </div>
 
                 <div className="space-y-1.5">
-                  <label className="font-medium text-ink-secondary">Reasoning Effort</label>
+                  <label className="font-medium text-ink-secondary">{t("Reasoning Effort")}</label>
                   <select
                     value={reasoning}
                     onChange={(e) => setReasoning(e.target.value as ReasoningEffort)}
                     className="w-full rounded-lg border border-line-strong bg-canvas px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
                   >
-                    <option value="off">off (wire: none)</option>
-                    <option value="minimal">minimal</option>
-                    <option value="low">low</option>
-                    <option value="medium">medium</option>
-                    <option value="high">high</option>
-                    <option value="xhigh">xhigh</option>
+                    <option value="off">{t("off (wire: none)")}</option>
+                    <option value="minimal">{t("minimal")}</option>
+                    <option value="low">{t("low")}</option>
+                    <option value="medium">{t("medium")}</option>
+                    <option value="high">{t("high")}</option>
+                    <option value="xhigh">{t("xhigh")}</option>
                   </select>
                 </div>
               </div>
 
               <div className="space-y-1.5">
                 <label className="font-medium text-ink-secondary">
-                  API Key <span className="text-ink-muted">(optional for local CodeBuddy proxy)</span>
+                  {t("API Key")} <span className="text-ink-muted">(optional for local CodeBuddy proxy)</span>
                 </label>
                 <input
                   type="password"
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
-                  placeholder="Leave blank if using local proxy without auth"
+                  placeholder={t("Leave blank if using local proxy without auth")}
                   className="w-full rounded-lg border border-line-strong bg-canvas px-3 py-2 font-mono text-sm text-ink placeholder-ink-muted focus:border-accent focus:outline-none"
                 />
               </div>
 
               <div className="space-y-1.5">
                 <label className="font-medium text-ink-secondary">
-                  Global Custom System Instructions <span className="text-ink-muted">(injected into Block 0)</span>
+                  {t("Global Custom System Instructions")} <span className="text-ink-muted">(injected into Block 0)</span>
                 </label>
                 <textarea
                   rows={3}
                   value={customPrompt}
                   onChange={(e) => setCustomPrompt(e.target.value)}
-                  placeholder="e.g. Always respond in concise Chinese. Verify code changes with tests before concluding."
+                  placeholder={t("e.g. Always respond in concise Chinese. Verify code changes with tests before concluding.")}
                   className="w-full rounded-lg border border-line-strong bg-canvas p-2.5 text-sm text-ink placeholder-ink-muted focus:border-accent focus:outline-none"
                 />
               </div>
@@ -331,7 +333,7 @@ export function SettingsModal({
                 onClick={onClose}
                 className="rounded-lg border border-line-strong px-4 py-2 text-sm text-ink-secondary hover:bg-surface-hover"
               >
-                Cancel
+                {t("Cancel")}
               </button>
               <button
                 type="button"
@@ -348,7 +350,7 @@ export function SettingsModal({
                 }}
                 className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-ink hover:bg-accent-hover"
               >
-                Save & Apply
+                {t("Save & Apply")}
               </button>
             </div>
           </>
@@ -367,14 +369,14 @@ export function SettingsModal({
                 onClick={() => setShowMcpImport((v) => !v)}
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-line-strong bg-canvas px-3 py-1.5 text-xs font-medium text-ink hover:bg-surface-hover"
               >
-                <FileJson className="h-3.5 w-3.5 text-accent" /> Import mcp.json
+                <FileJson className="h-3.5 w-3.5 text-accent" /> {t("Import mcp.json")}
               </button>
             </div>
 
             {showMcpImport && (
               <div className="space-y-2 rounded-xl border border-accent/40 bg-canvas p-3">
                 <div className="text-xs font-medium text-ink">
-                  Paste Claude Desktop / Cursor / CodeBuddy `mcp.json`:
+                  {t("Paste Claude Desktop / Cursor / CodeBuddy `mcp.json`:")}
                 </div>
                 <textarea
                   rows={5}
@@ -389,7 +391,7 @@ export function SettingsModal({
                     onClick={() => setShowMcpImport(false)}
                     className="rounded-lg border border-line px-3 py-1 text-xs text-ink-secondary"
                   >
-                    Cancel
+                    {t("Cancel")}
                   </button>
                   <button
                     type="button"
@@ -401,7 +403,7 @@ export function SettingsModal({
                     }}
                     className="rounded-lg bg-accent px-3 py-1 text-xs font-semibold text-accent-ink hover:bg-accent-hover"
                   >
-                    Import & Connect
+                    {t("Import & Connect")}
                   </button>
                 </div>
               </div>
@@ -411,7 +413,7 @@ export function SettingsModal({
             <div className="space-y-2">
               {settings.mcp_servers.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-line-strong p-5 text-center text-xs text-ink-muted">
-                  No MCP servers configured yet. Add one below or click Import mcp.json.
+                  {t("No MCP servers configured yet. Add one below or click Import mcp.json.")}
                 </div>
               ) : (
                 settings.mcp_servers.map((srv) => (
@@ -443,7 +445,7 @@ export function SettingsModal({
                           onClick={() => onTestMcp(srv.name)}
                           className="rounded-md border border-line px-2 py-1 text-ink-secondary hover:bg-surface-hover hover:text-ink"
                         >
-                          Reconnect
+                          {t("Reconnect")}
                         </button>
                         <button
                           type="button"
@@ -491,12 +493,12 @@ export function SettingsModal({
 
             {/* Add new MCP server form */}
             <div className="space-y-2.5 rounded-xl border border-line bg-canvas p-3.5 text-xs">
-              <div className="font-semibold text-ink">Add MCP Server</div>
+              <div className="font-semibold text-ink">{t("Add MCP Server")}</div>
               <div className="grid grid-cols-2 gap-2">
                 <input
                   value={mcpName}
                   onChange={(e) => setMcpName(e.target.value)}
-                  placeholder="Server name (e.g. trace)"
+                  placeholder={t("Server name (e.g. trace)")}
                   className="rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 font-mono text-ink focus:border-accent focus:outline-none"
                 />
                 <select
@@ -506,9 +508,9 @@ export function SettingsModal({
                   }
                   className="rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 text-ink focus:border-accent focus:outline-none"
                 >
-                  <option value="stdio">stdio (local process)</option>
-                  <option value="streamableHttp">streamableHttp (URL)</option>
-                  <option value="sse">sse (URL)</option>
+                  <option value="stdio">{t("stdio (local process)")}</option>
+                  <option value="streamableHttp">{t("streamableHttp (URL)")}</option>
+                  <option value="sse">{t("sse (URL)")}</option>
                 </select>
               </div>
               {mcpTransport === "stdio" ? (
@@ -516,13 +518,13 @@ export function SettingsModal({
                   <input
                     value={mcpCommand}
                     onChange={(e) => setMcpCommand(e.target.value)}
-                    placeholder="Command (e.g. python / npx)"
+                    placeholder={t("Command (e.g. python / npx)")}
                     className="rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 font-mono text-ink focus:border-accent focus:outline-none"
                   />
                   <input
                     value={mcpArgs}
                     onChange={(e) => setMcpArgs(e.target.value)}
-                    placeholder="Args space-separated"
+                    placeholder={t("Args space-separated")}
                     className="rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 font-mono text-ink focus:border-accent focus:outline-none"
                   />
                 </div>
@@ -530,7 +532,7 @@ export function SettingsModal({
                 <input
                   value={mcpUrl}
                   onChange={(e) => setMcpUrl(e.target.value)}
-                  placeholder="http://127.0.0.1:8083/mcp"
+                  placeholder={t("http://127.0.0.1:8083/mcp")}
                   className="w-full rounded-lg border border-line-strong bg-surface px-2.5 py-1.5 font-mono text-ink focus:border-accent focus:outline-none"
                 />
               )}
@@ -539,7 +541,7 @@ export function SettingsModal({
                 onClick={handleAddMcp}
                 className="inline-flex items-center gap-1 rounded-lg bg-accent px-3 py-1.5 font-semibold text-accent-ink hover:bg-accent-hover"
               >
-                <Plus className="h-3.5 w-3.5" /> Add & Connect Server
+                <Plus className="h-3.5 w-3.5" /> {t("Add & Connect Server")}
               </button>
             </div>
           </div>
@@ -564,7 +566,7 @@ export function SettingsModal({
                     setSkillPathDraft("");
                   }
                 }}
-                placeholder="Folder or SKILL.md path (e.g. ~/.cursor/skills)"
+                placeholder={t("Folder or SKILL.md path (e.g. ~/.cursor/skills)")}
                 className="flex-1 rounded-lg border border-line-strong bg-canvas px-3 py-2 font-mono text-xs text-ink placeholder-ink-muted focus:border-accent focus:outline-none"
               />
               <button
@@ -576,7 +578,7 @@ export function SettingsModal({
                 }}
                 className="inline-flex items-center gap-1 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-accent-ink hover:bg-accent-hover"
               >
-                <Plus className="h-3.5 w-3.5" /> Add Path
+                <Plus className="h-3.5 w-3.5" /> {t("Add Path")}
               </button>
             </div>
 
@@ -609,7 +611,7 @@ export function SettingsModal({
               </div>
               {settings.skills.length === 0 ? (
                 <div className="rounded-xl border border-dashed border-line-strong p-5 text-center text-xs text-ink-muted">
-                  No skills discovered yet. Add a folder containing `SKILL.md` above.
+                  {t("No skills discovered yet. Add a folder containing `SKILL.md` above.")}
                 </div>
               ) : (
                 settings.skills.map((sk) => (
@@ -631,7 +633,7 @@ export function SettingsModal({
                           checked={sk.enabled}
                           onChange={(e) => onToggleSkill(sk.name, { enabled: e.target.checked })}
                         />
-                        Enabled
+                        {t("Enabled")}
                       </label>
                       <label className="inline-flex cursor-pointer items-center gap-1.5 text-ink-secondary">
                         <input
@@ -640,7 +642,7 @@ export function SettingsModal({
                           disabled={!sk.enabled}
                           onChange={(e) => onToggleSkill(sk.name, { preload: e.target.checked })}
                         />
-                        Preload
+                        {t("Preload")}
                       </label>
                     </div>
                   </div>
@@ -655,7 +657,7 @@ export function SettingsModal({
           <div className="mt-4 space-y-4 text-sm">
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <label className="font-medium text-ink-secondary">Shell Execution Policy</label>
+                <label className="font-medium text-ink-secondary">{t("Shell Execution Policy")}</label>
                 <select
                   value={policyDraft.default_exec_policy}
                   onChange={(e) =>
@@ -666,14 +668,14 @@ export function SettingsModal({
                   }
                   className="w-full rounded-lg border border-line-strong bg-canvas px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
                 >
-                  <option value="allow">Allow automatically</option>
-                  <option value="ask">Ask human approval (HITL)</option>
-                  <option value="deny">Deny all shell commands</option>
+                  <option value="allow">{t("Allow automatically")}</option>
+                  <option value="ask">{t("Ask human approval (HITL)")}</option>
+                  <option value="deny">{t("Deny all shell commands")}</option>
                 </select>
               </div>
               <div className="space-y-1.5">
                 <label className="font-medium text-ink-secondary">
-                  Max Turns per Run (0 = unlimited)
+                  {t("Max Turns per Run (0 = unlimited)")}
                 </label>
                 <input
                   type="number"
@@ -693,7 +695,7 @@ export function SettingsModal({
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <label className="font-medium text-ink-secondary">Context Window (Tokens)</label>
+                <label className="font-medium text-ink-secondary">{t("Context Window (Tokens)")}</label>
                 <input
                   type="number"
                   min={4000}
@@ -713,7 +715,7 @@ export function SettingsModal({
               </div>
               <div className="space-y-1.5">
                 <label className="font-medium text-ink-secondary">
-                  Image Retention Window (Turns)
+                  {t("Image Retention Window (Turns)")}
                 </label>
                 <input
                   type="number"
@@ -732,24 +734,24 @@ export function SettingsModal({
 
             <div className="space-y-1.5">
               <label className="font-medium text-ink-secondary">
-                Require Approval Tools (comma-separated patterns)
+                {t("Require Approval Tools (comma-separated patterns)")}
               </label>
               <input
                 value={askToolsStr}
                 onChange={(e) => setAskToolsStr(e.target.value)}
-                placeholder="e.g. delete, exec, mcp_*"
+                placeholder={t("e.g. delete, exec, mcp_*")}
                 className="w-full rounded-lg border border-line-strong bg-canvas px-3 py-2 font-mono text-xs text-ink placeholder-ink-muted focus:border-accent focus:outline-none"
               />
             </div>
 
             <div className="space-y-1.5">
               <label className="font-medium text-ink-secondary">
-                Denied Tools (comma-separated patterns)
+                {t("Denied Tools (comma-separated patterns)")}
               </label>
               <input
                 value={denyToolsStr}
                 onChange={(e) => setDenyToolsStr(e.target.value)}
-                placeholder="e.g. delete"
+                placeholder={t("e.g. delete")}
                 className="w-full rounded-lg border border-line-strong bg-canvas px-3 py-2 font-mono text-xs text-ink placeholder-ink-muted focus:border-accent focus:outline-none"
               />
             </div>
@@ -762,12 +764,12 @@ export function SettingsModal({
                   setPolicyDraft({ ...policyDraft, redact_secrets: e.target.checked })
                 }
               />
-              Enable bidirectional secret & high-entropy token redaction
+              {t("Enable bidirectional secret & high-entropy token redaction")}
             </label>
 
             <div className="space-y-2 rounded-xl border border-line bg-canvas p-3.5">
               <div className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
-                NanoTask Self-Iteration Mode (Opt-In)
+                {t("NanoTask Self-Iteration Mode (Opt-In)")}
               </div>
               <label className="flex cursor-pointer items-start gap-2.5 text-sm text-ink">
                 <input
@@ -779,12 +781,12 @@ export function SettingsModal({
                   }
                 />
                 <span>
-                  <span className="font-medium">Enable NanoTask Self-Dev Tools</span>
+                  <span className="font-medium">{t("Enable NanoTask Self-Dev Tools")}</span>
                   <span className="block text-xs text-ink-muted">
                     Off by default. Turn on when developing NanoTask itself to load Canary boot
                     verification, cross-platform mypy/codegen gates, and{" "}
                     <code className="font-mono">selfdev_reload</code>. Universal{" "}
-                    <code className="font-mono">worktree</code> remains available in any Git repo.
+                    <code className="font-mono">{t("worktree")}</code> {t("remains available in any Git repo.")}
                   </span>
                 </span>
               </label>
@@ -801,7 +803,7 @@ export function SettingsModal({
                       })
                     }
                   />
-                  Require human approval before executing supervised hot-reload
+                  {t("Require human approval before executing supervised hot-reload")}
                 </label>
               )}
             </div>
@@ -812,7 +814,7 @@ export function SettingsModal({
                 onClick={onClose}
                 className="rounded-lg border border-line-strong px-4 py-2 text-sm text-ink-secondary hover:bg-surface-hover"
               >
-                Cancel
+                {t("Cancel")}
               </button>
               <button
                 type="button"
@@ -832,7 +834,7 @@ export function SettingsModal({
                 }}
                 className="rounded-lg bg-accent px-4 py-2 text-sm font-semibold text-accent-ink hover:bg-accent-hover"
               >
-                Save Policy
+                {t("Save Policy")}
               </button>
             </div>
           </div>
@@ -842,8 +844,23 @@ export function SettingsModal({
         {tab === "appearance" && (
           <div className="mt-4 space-y-4 text-sm">
             <div className="space-y-2">
+              <label className="font-medium text-ink-secondary">{t("Language")}</label>
+              <select
+                value={locale}
+                onChange={(e) => setLocale(e.target.value as typeof locale)}
+                className="w-full rounded-lg border border-line-strong bg-canvas px-3 py-2 text-sm text-ink focus:border-accent focus:outline-none"
+              >
+                {LOCALES.map((loc) => (
+                  <option key={loc.id} value={loc.id}>
+                    {loc.label}
+                  </option>
+                ))}
+              </select>
+              <p className="text-xs text-ink-muted">{t("Select interface language. Takes effect immediately.")}</p>
+            </div>
+            <div className="space-y-2">
               <label className="font-medium text-ink-secondary">
-                Theme Preset (Extensible Token Registry)
+                {t("Theme Preset (Extensible Token Registry)")}
               </label>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                 {Object.values(THEME_PRESETS).map((preset) => {
@@ -879,7 +896,7 @@ export function SettingsModal({
             </div>
 
             <div className="space-y-2">
-              <label className="font-medium text-ink-secondary">Accent Color Override</label>
+              <label className="font-medium text-ink-secondary">{t("Accent Color Override")}</label>
               <div className="flex flex-wrap items-center gap-2">
                 {ACCENT_SWATCHES.map((hex) => (
                   <button
@@ -904,7 +921,7 @@ export function SettingsModal({
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <label className="font-medium text-ink-secondary">Font Size & Density</label>
+                <label className="font-medium text-ink-secondary">{t("Font Size & Density")}</label>
                 <select
                   value={appearance.density}
                   onChange={(e) =>
@@ -921,7 +938,7 @@ export function SettingsModal({
               </div>
 
               <div className="space-y-1.5">
-                <label className="font-medium text-ink-secondary">Reading Column Width</label>
+                <label className="font-medium text-ink-secondary">{t("Reading Column Width")}</label>
                 <select
                   value={appearance.readWidth}
                   onChange={(e) =>
@@ -943,7 +960,7 @@ export function SettingsModal({
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="space-y-1.5">
-                <label className="font-medium text-ink-secondary">Custom Sans Font Stack</label>
+                <label className="font-medium text-ink-secondary">{t("Custom Sans Font Stack")}</label>
                 <input
                   value={appearance.sansFont}
                   onChange={(e) => onUpdateAppearance({ ...appearance, sansFont: e.target.value })}
@@ -952,7 +969,7 @@ export function SettingsModal({
                 />
               </div>
               <div className="space-y-1.5">
-                <label className="font-medium text-ink-secondary">Custom Mono Font Stack</label>
+                <label className="font-medium text-ink-secondary">{t("Custom Mono Font Stack")}</label>
                 <input
                   value={appearance.monoFont}
                   onChange={(e) => onUpdateAppearance({ ...appearance, monoFont: e.target.value })}
@@ -965,14 +982,14 @@ export function SettingsModal({
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
                 <label className="font-medium text-ink-secondary">
-                  Advanced Token Overrides (JSON)
+                  {t("Advanced Token Overrides (JSON)")}
                 </label>
                 <button
                   type="button"
                   onClick={applyTokenOverrides}
                   className="rounded-md bg-accent-soft px-2.5 py-1 text-xs font-medium text-accent hover:opacity-90"
                 >
-                  Apply JSON
+                  {t("Apply JSON")}
                 </button>
               </div>
               <textarea
@@ -991,14 +1008,14 @@ export function SettingsModal({
                 onClick={() => onUpdateAppearance({ ...DEFAULT_APPEARANCE })}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-line-strong px-3 py-1.5 text-xs text-ink-secondary hover:bg-surface-hover"
               >
-                <RotateCcw className="h-3.5 w-3.5" /> Reset Defaults
+                <RotateCcw className="h-3.5 w-3.5" /> {t("Reset Defaults")}
               </button>
               <button
                 type="button"
                 onClick={onClose}
                 className="rounded-lg bg-accent px-4 py-1.5 text-sm font-semibold text-accent-ink hover:bg-accent-hover"
               >
-                Done
+                {t("Done")}
               </button>
             </div>
           </div>
